@@ -1007,26 +1007,72 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
      setSchedule((prev: any) => ({ ...prev, [activeDay]: prev[activeDay].map((slot: any) => ({ ...slot, teachers: [] })) }));
   };
 
+    // V6.9: 本機暫存與讀取功能
+    const handleLocalSave = () => {
+      localStorage.setItem('smart_schedule_save_v6', JSON.stringify(schedule));
+      alert("✅ 整個時間表進度已暫存於瀏覽器！");
+    };
+  
+    const handleLocalLoad = () => {
+      const saved = localStorage.getItem('smart_schedule_save_v6');
+      if (saved) {
+          if (window.confirm("確定要讀取暫存進度？目前的畫面將被覆蓋。")) {
+              saveHistory(); 
+              setSchedule(JSON.parse(saved));
+          }
+      } else {
+          alert("找不到暫存的進度！");
+      }
+    };
+  
+
   const toggleExcluded = (t: string) => {
     setExcludedTeachers(prev => prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t]);
   };
 
   const statsData = useMemo(() => {
     const data: any[] = [];
-    const currentAssignments = schedule[activeDay] || [];
     const teachersPool = isDataLoaded ? teacherList : ['T1'];
-    const totalSlots = currentAssignments.reduce((acc: any, slot: any) => acc + slot.capacity, 0);
-    const avgBaseline = Math.ceil(totalSlots / teachersPool.length);
+
+    // 1. 計算本日基準
+    const dayData = schedule[activeDay] || [];
+    const totalDailySlots = dayData.reduce((acc: any, slot: any) => acc + slot.capacity, 0);
+    const dailyBaseline = Math.ceil(totalDailySlots / (teachersPool.length || 1));
+
+    // 2. 計算全期總基準
+    let totalGlobalSlots = 0;
+    Object.values(schedule).forEach((daySched: any) => {
+       totalGlobalSlots += daySched.reduce((acc: any, slot: any) => acc + slot.capacity, 0);
+    });
+    const globalBaseline = Math.ceil(totalGlobalSlots / (teachersPool.length || 1));
 
     teachersPool.forEach((tName: string) => {
-      let current = 0;
-      currentAssignments.forEach((slot: any) => { if (slot.teachers.includes(tName)) current++; });
-      if (current > 0 || isDataLoaded) {
-        data.push({ name: tName, current, baseline: avgBaseline });
+      let dailyCount = 0;
+      let globalCount = 0;
+
+      // 計算本日節數
+      dayData.forEach((slot: any) => { if (slot.teachers.includes(tName)) dailyCount++; });
+
+      // 計算全期總節數
+      Object.values(schedule).forEach((daySched: any) => {
+          daySched.forEach((slot: any) => { if (slot.teachers.includes(tName)) globalCount++; });
+      });
+
+      if (globalCount > 0 || isDataLoaded) {
+        data.push({ 
+            name: tName, 
+            dailyCount, 
+            globalCount, 
+            dailyBaseline,
+            globalBaseline
+        });
       }
     });
-    return data.sort((a, b) => b.current - a.current);
+    
+    // 按總節數由高至低排序，方便查看誰最吃重
+    return data.sort((a, b) => b.globalCount - a.globalCount);
   }, [schedule, activeDay, teacherList, isDataLoaded]);
+
 
   // V6.5 Smart Pool
   const poolTeachers = useMemo(() => {
@@ -1064,8 +1110,12 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
         <div className="flex gap-2">
            <button onClick={() => setShowStatsModal(true)} className="flex items-center gap-1 px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded text-xs font-bold hover:bg-slate-50"><BarChart size={14}/> 統計</button>
            <button onClick={handleAutoAssign} className={`flex items-center gap-1 px-3 py-1.5 bg-indigo-600 text-white rounded text-xs font-bold hover:bg-indigo-700 shadow-sm`}><Calculator size={14}/> 智能編配</button>
-           <button onClick={handleSaveToCloud} className="flex items-center gap-1 px-3 py-1.5 bg-green-600 text-white rounded text-xs font-bold hover:bg-green-700 shadow-sm"><Save size={14}/> {isSaving ? '儲存中...' : '儲存編配'}</button>
-           <button onClick={handleExportCSV} className="flex items-center gap-1 px-3 py-1.5 bg-slate-800 text-white rounded text-xs font-bold hover:bg-black"><Download size={14}/> 匯出 CSV</button>
+           
+           {/* V6.9 新增 Save / Load */}
+           <button onClick={handleLocalSave} className="flex items-center gap-1 px-3 py-1.5 bg-yellow-500 text-white rounded text-xs font-bold hover:bg-yellow-600 shadow-sm"><Save size={14}/> 暫存</button>
+           <button onClick={handleLocalLoad} className="flex items-center gap-1 px-3 py-1.5 bg-cyan-600 text-white rounded text-xs font-bold hover:bg-cyan-700 shadow-sm"><Database size={14}/> 讀取</button>
+           
+           <button onClick={handleExportCSV} className="flex items-center gap-1 px-3 py-1.5 bg-slate-800 text-white rounded text-xs font-bold hover:bg-black"><Download size={14}/> 匯出</button>
            <button onClick={handleClearDay} className="flex items-center gap-1 px-3 py-1.5 text-red-600 hover:bg-red-50 rounded text-xs font-bold"><Trash2 size={14}/></button>
         </div>
       </div>
@@ -1298,16 +1348,21 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
             <div className="flex-1 p-8 overflow-hidden flex flex-col">
               <div className="flex-1 min-h-0 border border-slate-100 rounded-xl bg-slate-50/50 p-4">
                 <ResponsiveContainer width="100%" height="100%">
-                  <RechartBar data={statsData} margin={{ top: 20, right: 30, left: 20, bottom: 50 }} barGap={2}>
+                <RechartBar data={statsData} margin={{ top: 20, right: 30, left: 20, bottom: 50 }} barGap={2}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                     <XAxis dataKey="name" angle={-45} textAnchor="end" interval={0} tick={{fontSize: 10, fill: '#64748b'}} height={80}/>
                     <YAxis tick={{fontSize: 12, fill: '#64748b'}} />
                     <Tooltip cursor={{fill: 'rgba(99, 102, 241, 0.05)'}} contentStyle={{borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1)'}}/>
                     <Legend verticalAlign="top" height={36}/>
-                    <Bar dataKey="baseline" name="建議上限 (Target)" fill="#cbd5e1" radius={[4, 4, 4, 4]} barSize={12} />
-                    <Bar dataKey="current" name="實際編配 (Current)" fill="#4f46e5" radius={[4, 4, 4, 4]} barSize={12}>
+                    
+                    {/* 總時數與總基準線 */}
+                    <Bar dataKey="globalBaseline" name="建議總節數 (Global Target)" fill="#e2e8f0" radius={[4, 4, 4, 4]} barSize={8} />
+                    <Bar dataKey="globalCount" name="實際總節數 (Global)" fill="#4f46e5" radius={[4, 4, 4, 4]} barSize={12} />
+                    
+                    {/* 單日時數 */}
+                    <Bar dataKey="dailyCount" name="本日節數 (Daily)" fill="#38bdf8" radius={[4, 4, 4, 4]} barSize={12}>
                        {statsData.map((entry: any, index: number) => (
-                         <Cell key={`cell-${index}`} fill={entry.current > entry.baseline + 2 ? '#ef4444' : (entry.current < entry.baseline - 2 ? '#f59e0b' : '#4f46e5')} />
+                         <Cell key={`cell-${index}`} fill={entry.dailyCount > entry.dailyBaseline + 2 ? '#ef4444' : (entry.dailyCount < entry.dailyBaseline - 1 ? '#f59e0b' : '#38bdf8')} />
                        ))}
                     </Bar>
                   </RechartBar>
