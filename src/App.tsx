@@ -872,12 +872,12 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
     
     const dayBaselineLoad = Math.ceil(totalSlotsNeeded / (totalTeachers || 1));
     
-    if(!window.confirm(`智能編配 (V6.8)\n\n單日平均基準線: ${dayBaselineLoad} 節/人\n系統將同時平衡「本日節數」與「活動總代堂時數」。\n是否繼續？`)) return;
+    if(!window.confirm(`智能編配 (V6.9.1)\n\n單日平均基準線: ${dayBaselineLoad} 節/人\n系統將嚴格優先分配給「全期總時數最少」的老師。\n是否繼續？`)) return;
     
     const newSchedule = { ...schedule };
     const dayAssignments = JSON.parse(JSON.stringify(newSchedule[activeDay] || [])); 
     
-    // V6.8: 分別計算「單日負載」與「總負載」
+    // 計算單日負載與總負載
     const dayLoad: any = {};
     const globalLoad: any = {};
     availableTeachers.forEach((t: string) => {
@@ -885,7 +885,7 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
         globalLoad[t] = 0;
     });
 
-    // 統計所有日子的總時數 (排除 activeDay)
+    // 統計所有日子的總時數 (包含已儲存的其他天)
     Object.keys(newSchedule).forEach(dKey => {
         if (dKey === activeDay) return;
         (newSchedule[dKey] || []).forEach((slot: any) => {
@@ -895,7 +895,7 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
         });
     });
 
-    // 統計 activeDay 目前已編配的時數，並加入總時數中
+    // 統計 activeDay 目前已編配的時數
     dayAssignments.forEach((slot: any) => {
         slot.teachers.forEach((t: any) => {
              if (dayLoad[t] !== undefined) {
@@ -911,12 +911,13 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
         return !isBusy;
     };
 
-    // 輔助函數：派更並同時更新兩個負載表
     const assignTeacher = (t: string, slot: any) => {
         slot.teachers.push(t);
         dayLoad[t]++;
         globalLoad[t]++;
     };
+
+    // --- 嚴格按總時數優先派更的邏輯 ---
 
     // 1. 班主任優先
     dayAssignments.forEach((slot: any) => {
@@ -931,22 +932,25 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
       }
     });
 
-    // 2. 科任老師優先
+    // 2. 科任老師優先 (如果本科有多位科任，全期總時數少的優先)
     dayAssignments.forEach((slot: any) => {
       const needed = slot.capacity - slot.teachers.length;
       if (needed <= 0) return;
       const info = classTeacherInfo[slot.classId];
       const subjects = info?.subjects?.map((s:any) => s.teacher) || [];
+      
+      const availableSubjects = subjects.filter((t: string) => isTeacherAvailable(t, slot) && dayLoad[t] < dayBaselineLoad);
+      // 根據總時數由少至多排序
+      availableSubjects.sort((a: string, b: string) => globalLoad[a] - globalLoad[b]);
 
-      for (const t of subjects) {
-         if (isTeacherAvailable(t, slot) && dayLoad[t] < dayBaselineLoad && slot.teachers.length < slot.capacity) {
+      for (const t of availableSubjects) {
+         if (slot.teachers.length < slot.capacity) {
              assignTeacher(t, slot);
-             if (slot.teachers.length >= slot.capacity) break;
          }
       }
     });
 
-    // 3. 輪替補位 (V6.8: 雙重考慮總時數與單日時數)
+    // 3. 全校輪替補位 (嚴格按照 globalLoad 最少的人優先)
     dayAssignments.forEach((slot: any) => {
        const needed = slot.capacity - slot.teachers.length;
        if (needed <= 0) return;
@@ -956,7 +960,7 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
        candidates.sort((a: string, b: string) => {
            // 優先比較「總代堂時數」
            if (globalLoad[a] !== globalLoad[b]) return globalLoad[a] - globalLoad[b];
-           // 總時數相同時，比較「單日節數」
+           // 總時數相同時，才比較「單日節數」
            return dayLoad[a] - dayLoad[b];
        });
        
@@ -968,17 +972,7 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
        }
     });
 
-    // 4. 班主任硬補位 (無視 Baseline)
-    dayAssignments.forEach((slot: any) => {
-        if (slot.teachers.length >= slot.capacity) return;
-        const info = classTeacherInfo[slot.classId];
-        const classHead = info?.head;
-        if (classHead && isTeacherAvailable(classHead, slot)) {
-            assignTeacher(classHead, slot);
-        }
-    });
-
-    // 5. 全體最低者硬補位 (無視 Baseline, 考慮總時數)
+    // 4. 強制補位 (如果還缺人，無視單日上限，純粹找全校總時數最少且有空的人)
     dayAssignments.forEach((slot: any) => {
         const needed = slot.capacity - slot.teachers.length;
         if (needed <= 0) return;
@@ -999,6 +993,7 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
 
     setSchedule({ ...newSchedule, [activeDay]: dayAssignments });
   };
+
 
   
   const handleClearDay = () => {
