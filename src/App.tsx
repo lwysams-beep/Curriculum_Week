@@ -870,18 +870,38 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
     const availableTeachers = (isDataLoaded ? teacherList : ['T1']).filter((t: string) => !excludedTeachers.includes(t));
     const totalTeachers = availableTeachers.length;
     
-    const baselineLoad = Math.ceil(totalSlotsNeeded / (totalTeachers || 1));
+    const dayBaselineLoad = Math.ceil(totalSlotsNeeded / (totalTeachers || 1));
     
-    if(!window.confirm(`智能編配 (V6.3)\n\n平均基準線: ${baselineLoad} 節/人\n策略：1.班主任 2.科任 3.輪替補位 4.班主任補位 5.最低者補位`)) return;
+    if(!window.confirm(`智能編配 (V6.8)\n\n單日平均基準線: ${dayBaselineLoad} 節/人\n系統將同時平衡「本日節數」與「活動總代堂時數」。\n是否繼續？`)) return;
     
     const newSchedule = { ...schedule };
     const dayAssignments = JSON.parse(JSON.stringify(newSchedule[activeDay] || [])); 
     
-    const currentLoad: any = {};
-    availableTeachers.forEach((t: string) => currentLoad[t] = 0);
+    // V6.8: 分別計算「單日負載」與「總負載」
+    const dayLoad: any = {};
+    const globalLoad: any = {};
+    availableTeachers.forEach((t: string) => {
+        dayLoad[t] = 0;
+        globalLoad[t] = 0;
+    });
+
+    // 統計所有日子的總時數 (排除 activeDay)
+    Object.keys(newSchedule).forEach(dKey => {
+        if (dKey === activeDay) return;
+        (newSchedule[dKey] || []).forEach((slot: any) => {
+            slot.teachers.forEach((t: string) => {
+                if (globalLoad[t] !== undefined) globalLoad[t]++;
+            });
+        });
+    });
+
+    // 統計 activeDay 目前已編配的時數，並加入總時數中
     dayAssignments.forEach((slot: any) => {
         slot.teachers.forEach((t: any) => {
-             if (currentLoad[t] !== undefined) currentLoad[t]++;
+             if (dayLoad[t] !== undefined) {
+                 dayLoad[t]++;
+                 globalLoad[t]++;
+             }
         });
     });
 
@@ -891,71 +911,95 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
         return !isBusy;
     };
 
+    // 輔助函數：派更並同時更新兩個負載表
+    const assignTeacher = (t: string, slot: any) => {
+        slot.teachers.push(t);
+        dayLoad[t]++;
+        globalLoad[t]++;
+    };
+
+    // 1. 班主任優先
     dayAssignments.forEach((slot: any) => {
       const needed = slot.capacity - slot.teachers.length;
       if (needed <= 0) return;
       
       const info = classTeacherInfo[slot.classId];
       const classHead = info?.head;
-      const subjects = info?.subjects?.map((s:any) => s.teacher) || [];
       
-      if (classHead && isTeacherAvailable(classHead, slot) && currentLoad[classHead] < baselineLoad && slot.teachers.length < slot.capacity) {
-           slot.teachers.push(classHead);
-           currentLoad[classHead]++;
+      if (classHead && isTeacherAvailable(classHead, slot) && dayLoad[classHead] < dayBaselineLoad && slot.teachers.length < slot.capacity) {
+           assignTeacher(classHead, slot);
       }
-      
-      if (slot.teachers.length < slot.capacity) {
-         for (const t of subjects) {
-             if (isTeacherAvailable(t, slot) && currentLoad[t] < baselineLoad && slot.teachers.length < slot.capacity) {
-                 slot.teachers.push(t);
-                 currentLoad[t]++;
-                 if (slot.teachers.length >= slot.capacity) break;
-             }
+    });
+
+    // 2. 科任老師優先
+    dayAssignments.forEach((slot: any) => {
+      const needed = slot.capacity - slot.teachers.length;
+      if (needed <= 0) return;
+      const info = classTeacherInfo[slot.classId];
+      const subjects = info?.subjects?.map((s:any) => s.teacher) || [];
+
+      for (const t of subjects) {
+         if (isTeacherAvailable(t, slot) && dayLoad[t] < dayBaselineLoad && slot.teachers.length < slot.capacity) {
+             assignTeacher(t, slot);
+             if (slot.teachers.length >= slot.capacity) break;
          }
       }
     });
 
+    // 3. 輪替補位 (V6.8: 雙重考慮總時數與單日時數)
     dayAssignments.forEach((slot: any) => {
        const needed = slot.capacity - slot.teachers.length;
        if (needed <= 0) return;
 
-       let candidates = availableTeachers.filter((t: string) => currentLoad[t] < baselineLoad && isTeacherAvailable(t, slot));
-       candidates.sort((a: string, b: string) => currentLoad[a] - currentLoad[b]);
+       let candidates = availableTeachers.filter((t: string) => dayLoad[t] < dayBaselineLoad && isTeacherAvailable(t, slot));
+       
+       candidates.sort((a: string, b: string) => {
+           // 優先比較「總代堂時數」
+           if (globalLoad[a] !== globalLoad[b]) return globalLoad[a] - globalLoad[b];
+           // 總時數相同時，比較「單日節數」
+           return dayLoad[a] - dayLoad[b];
+       });
        
        for (let i = 0; i < needed; i++) {
            if (candidates.length > 0) {
                const t = candidates.shift(); 
-               slot.teachers.push(t);
-               currentLoad[t]++;
+               if(t) assignTeacher(t, slot);
            }
        }
     });
 
+    // 4. 班主任硬補位 (無視 Baseline)
     dayAssignments.forEach((slot: any) => {
         if (slot.teachers.length >= slot.capacity) return;
         const info = classTeacherInfo[slot.classId];
         const classHead = info?.head;
         if (classHead && isTeacherAvailable(classHead, slot)) {
-            slot.teachers.push(classHead);
-            currentLoad[classHead]++;
+            assignTeacher(classHead, slot);
         }
     });
 
+    // 5. 全體最低者硬補位 (無視 Baseline, 考慮總時數)
     dayAssignments.forEach((slot: any) => {
-        if (slot.teachers.length >= slot.capacity) return;
+        const needed = slot.capacity - slot.teachers.length;
+        if (needed <= 0) return;
         
         let candidates = availableTeachers.filter((t: string) => isTeacherAvailable(t, slot));
-        candidates.sort((a: string, b: string) => currentLoad[a] - currentLoad[b]);
+        candidates.sort((a: string, b: string) => {
+           if (globalLoad[a] !== globalLoad[b]) return globalLoad[a] - globalLoad[b];
+           return dayLoad[a] - dayLoad[b];
+        });
         
-        if (candidates.length > 0) {
-            const t = candidates[0];
-            slot.teachers.push(t);
-            currentLoad[t]++;
+        for (let i = 0; i < needed; i++) {
+           if (candidates.length > 0) {
+               const t = candidates.shift(); 
+               if(t) assignTeacher(t, slot);
+           }
         }
     });
 
     setSchedule({ ...newSchedule, [activeDay]: dayAssignments });
   };
+
   
   const handleClearDay = () => {
      if(!window.confirm("確定清空？")) return;
