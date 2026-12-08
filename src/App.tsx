@@ -672,93 +672,101 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
       const text = evt.target?.result as string;
       const lines = text.split('\n').filter((l: string) => l.trim());
       
-      const isTeacherListFile = lines[0].includes("姓名") || lines[0].includes("特別活動") || lines[1].includes("姓名");
+      const isUnifiedTemplate = lines[0].includes("職位") && lines[0].includes("簡稱") && lines[0].includes("任教班別及科目");
       
-      if (isTeacherListFile) {
-         console.log("Processing Special Duties List...");
-         const newExclusions: string[] = [];
-         const newReasons: any = {};
-         for (let i = 1; i < lines.length; i++) {
-            const cols = lines[i].split(',').map((c: string) => c.trim().replace(/"/g, '')); 
-            const activity = cols[1] || '';
-            const name = cols[2];
-            const activityUpper = activity.toUpperCase().replace(/\s/g, '');
-            if (name && (activityUpper.includes("P.6LAOH") || activityUpper.includes("P.5LAOH") || activityUpper.includes("LAOH"))) {
-               newExclusions.push(name);
-               newReasons[name] = activity;
-            }
-         }
-         
-         setExcludedTeachers(prev => [...new Set([...prev, ...newExclusions])]);
-         setAutoExcludedReasons(prev => ({...prev, ...newReasons}));
-         alert(`✅ 已匯入特別職務名單，自動排除 ${newExclusions.length} 位老師 (LAOH)`);
-         
-         if (isFirebaseReady && db) {
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'teachers', 'main_list'), {
-               excludedTeachers: newExclusions,
-               autoExcludedReasons: newReasons
-            }, { merge: true });
-         }
+      if (!isUnifiedTemplate) {
+          alert("請上載由轉換器生成的「智能編配_匯入範本.csv」");
+          return;
+      }
+
+      console.log("Processing Unified Schedule Template...");
+      const newTeachers: any[] = [];
+      const newDetails: any = {};
+      const newClassInfo: any = {};
+      const newExclusions: string[] = [];
+      const newReasons: any = {};
+
+      ALL_CLASSES.forEach(c => newClassInfo[c] = { head: '-', subjects: [] });
+
+      // Format: 職位,姓名,簡稱,特別活動,班主任,任教班別及科目
+      for (let i = 1; i < lines.length; i++) {
+        const cols = lines[i].split(',').map((c: string) => c.trim().replace(/"/g, ''));
+        if (cols.length < 6) continue;
+
+        const role = cols[0];
+        const name = cols[1];
+        const short = cols[2];
+        const duty = cols[3];
+        const classHead = cols[4];
+        const subjectsStr = cols[5];
+
+        if (!name) continue;
+
+        newTeachers.push(name);
+        newDetails[name] = { job: role || '教師', short: short || name.charAt(name.length-1) };
+
+        // 處理不可編堂 (只要「特別活動」欄位有內容，就自動加入名單)
+        if (duty && duty.trim() !== '') {
+          newExclusions.push(name);
+          newReasons[name] = duty.trim();
+      }
+
+        // 處理班主任
+        if (classHead && classHead !== '') {
+            if(newClassInfo[classHead]) newClassInfo[classHead].head = name;
+        }
+
+        // 處理科目 (例如: "6D 數學; 3D 藝創; 6D 佛學")
+        if (subjectsStr && subjectsStr !== '') {
+            const subjectList = subjectsStr.split(';');
+            subjectList.forEach((subjItem: string) => {
+                const parts = subjItem.trim().split(' ');
+                if (parts.length >= 1) {
+                    const cls = parts[0].trim();
+                    const subj = parts.slice(1).join(' ').trim() || '班主任';
+                    if (newClassInfo[cls]) {
+                        newClassInfo[cls].subjects.push({ subject: subj, teacher: name });
+                    }
+                }
+            });
+        }
+      }
+
+      Object.keys(newClassInfo).forEach(cls => {
+        newClassInfo[cls].subjects = sortSubjects(newClassInfo[cls].subjects);
+      });
+
+      const sorted = newTeachers.sort();
+      setTeacherList(sorted);
+      setTeacherDetails(newDetails);
+      setClassTeacherInfo(newClassInfo);
+      setExcludedTeachers(prev => [...new Set([...prev, ...newExclusions])]);
+      setAutoExcludedReasons(prev => ({...prev, ...newReasons}));
+      setIsDataLoaded(true);
+      
+      if (isFirebaseReady && db) {
+        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'teachers', 'main_list'), {
+          teacherList: sorted,
+          teacherDetails: newDetails,
+          classTeacherInfo: newClassInfo,
+          excludedTeachers: newExclusions,
+          autoExcludedReasons: newReasons
+        }, { merge: true });
+        
+        let msg = "✅ 總時間表及特別職務匯入成功！";
+        if (newExclusions.length > 0) {
+            msg += `\n已自動將 ${newExclusions.length} 位有特別活動的老師加入「不可編堂名單」。`;
+        }
+        alert(msg);
 
       } else {
-         console.log("Processing Main Schedule...");
-         const newTeachers: any[] = [];
-         const newDetails: any = {};
-         const newClassInfo: any = {};
-         ALL_CLASSES.forEach(c => newClassInfo[c] = { head: '-', subjects: [] });
-
-         for (let i = 2; i < lines.length; i++) {
-           const cols = lines[i].split(',').map((c: string) => c.trim());
-           const job = cols[0]; 
-           const name = cols[1]; 
-           const isClassHead = cols[2]; 
-
-           if (!name) continue;
-           newTeachers.push(name);
-           newDetails[name] = { job: job || '教師' }; 
-
-           if (isClassHead && isClassHead.trim() !== '') {
-              const headClass = isClassHead.trim();
-              if(newClassInfo[headClass]) newClassInfo[headClass].head = name;
-           }
-
-           for (let j = 3; j < cols.length; j++) {
-              const content = cols[j];
-              if (content && content.length > 2) {
-                const parts = content.split(' ');
-                if (parts.length >= 1) {
-                  const cls = parts[0].trim();
-                  const subj = parts[1] || '班主任';
-                  if (newClassInfo[cls]) {
-                    newClassInfo[cls].subjects.push({ subject: subj, teacher: name });
-                  }
-                }
-              }
-           }
-         }
-
-         Object.keys(newClassInfo).forEach(cls => {
-           newClassInfo[cls].subjects = sortSubjects(newClassInfo[cls].subjects);
-         });
-
-         const sorted = newTeachers.sort();
-         setTeacherList(sorted);
-         setTeacherDetails(newDetails);
-         setClassTeacherInfo(newClassInfo);
-         setIsDataLoaded(true);
-         
-         if (isFirebaseReady && db) {
-           await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'teachers', 'main_list'), {
-             teacherList: sorted,
-             teacherDetails: newDetails,
-             classTeacherInfo: newClassInfo
-           }, { merge: true });
-           alert("✅ 總時間表匯入成功！");
-         }
+        let msg = "✅ 總時間表及特別職務匯入成功 (離線模式)！";
+        alert(msg);
       }
     };
     reader.readAsText(file, csvEncoding);
   };
+
 
   useEffect(() => {
     setSchedule((prev: any) => {
