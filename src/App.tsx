@@ -861,31 +861,28 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
 
   const handleAutoAssign = () => {
     if (!isDataLoaded && !window.confirm("尚未上載 CSV，將使用模擬數據。是否繼續？")) return;
-    
     saveHistory(); 
 
-    const daySchedule = schedule[activeDay] || [];
-    const totalSlotsNeeded = daySchedule.reduce((acc: any, slot: any) => acc + slot.capacity, 0);
-    
     const availableTeachers = (isDataLoaded ? teacherList : ['T1']).filter((t: string) => !excludedTeachers.includes(t));
     const totalTeachers = availableTeachers.length;
+
+    // V6.10: 計算「全校全期平均上限」(Global Baseline)
+    let totalGlobalCapacity = 0;
+    Object.values(schedule).forEach((daySched: any) => {
+        totalGlobalCapacity += daySched.reduce((acc: any, slot: any) => acc + slot.capacity, 0);
+    });
+    const globalBaselineLoad = Math.ceil(totalGlobalCapacity / (totalTeachers || 1));
     
-    const dayBaselineLoad = Math.ceil(totalSlotsNeeded / (totalTeachers || 1));
-    
-    if(!window.confirm(`智能編配 (V6.9.1)\n\n單日平均基準線: ${dayBaselineLoad} 節/人\n系統將嚴格優先分配給「全期總時數最少」的老師。\n是否繼續？`)) return;
+    if(!window.confirm(`智能編配 (V6.10)\n\n全校全期平均上限: ${globalBaselineLoad} 節/人\n系統將嚴格以「總時數最少」優先派更，非本科補位將以特別顏色顯示。\n是否繼續？`)) return;
     
     const newSchedule = { ...schedule };
     const dayAssignments = JSON.parse(JSON.stringify(newSchedule[activeDay] || [])); 
     
-    // 計算單日負載與總負載
+    // 統計當前所有老師的「單日」與「全期總時數」
     const dayLoad: any = {};
     const globalLoad: any = {};
-    availableTeachers.forEach((t: string) => {
-        dayLoad[t] = 0;
-        globalLoad[t] = 0;
-    });
+    availableTeachers.forEach((t: string) => { dayLoad[t] = 0; globalLoad[t] = 0; });
 
-    // 統計所有日子的總時數 (包含已儲存的其他天)
     Object.keys(newSchedule).forEach(dKey => {
         if (dKey === activeDay) return;
         (newSchedule[dKey] || []).forEach((slot: any) => {
@@ -895,7 +892,6 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
         });
     });
 
-    // 統計 activeDay 目前已編配的時數
     dayAssignments.forEach((slot: any) => {
         slot.teachers.forEach((t: any) => {
              if (dayLoad[t] !== undefined) {
@@ -917,75 +913,57 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
         globalLoad[t]++;
     };
 
-    // --- 嚴格按總時數優先派更的邏輯 ---
-
-    // 1. 班主任優先
+    // 階段一：班主任優先 (但不能超過全期總上限)
     dayAssignments.forEach((slot: any) => {
       const needed = slot.capacity - slot.teachers.length;
       if (needed <= 0) return;
-      
-      const info = classTeacherInfo[slot.classId];
-      const classHead = info?.head;
-      
-      if (classHead && isTeacherAvailable(classHead, slot) && dayLoad[classHead] < dayBaselineLoad && slot.teachers.length < slot.capacity) {
+      const classHead = classTeacherInfo[slot.classId]?.head;
+      if (classHead && isTeacherAvailable(classHead, slot) && globalLoad[classHead] < globalBaselineLoad) {
            assignTeacher(classHead, slot);
       }
     });
 
-    // 2. 科任老師優先 (如果本科有多位科任，全期總時數少的優先)
+    // 階段二：科任老師優先 (不過勞，且總時數少者優先)
     dayAssignments.forEach((slot: any) => {
       const needed = slot.capacity - slot.teachers.length;
       if (needed <= 0) return;
-      const info = classTeacherInfo[slot.classId];
-      const subjects = info?.subjects?.map((s:any) => s.teacher) || [];
-      
-      const availableSubjects = subjects.filter((t: string) => isTeacherAvailable(t, slot) && dayLoad[t] < dayBaselineLoad);
-      // 根據總時數由少至多排序
+      const subjects = classTeacherInfo[slot.classId]?.subjects?.map((s:any) => s.teacher) || [];
+      const availableSubjects = subjects.filter((t: string) => isTeacherAvailable(t, slot) && globalLoad[t] < globalBaselineLoad);
       availableSubjects.sort((a: string, b: string) => globalLoad[a] - globalLoad[b]);
-
       for (const t of availableSubjects) {
-         if (slot.teachers.length < slot.capacity) {
-             assignTeacher(t, slot);
-         }
+         if (slot.teachers.length < slot.capacity) assignTeacher(t, slot);
       }
     });
 
-    // 3. 全校輪替補位 (嚴格按照 globalLoad 最少的人優先)
+    // 階段三：跨科輪替補位 (嚴格按總時數最少優先)
     dayAssignments.forEach((slot: any) => {
        const needed = slot.capacity - slot.teachers.length;
        if (needed <= 0) return;
-
-       let candidates = availableTeachers.filter((t: string) => dayLoad[t] < dayBaselineLoad && isTeacherAvailable(t, slot));
-       
+       let candidates = availableTeachers.filter((t: string) => globalLoad[t] < globalBaselineLoad && isTeacherAvailable(t, slot));
        candidates.sort((a: string, b: string) => {
-           // 優先比較「總代堂時數」
            if (globalLoad[a] !== globalLoad[b]) return globalLoad[a] - globalLoad[b];
-           // 總時數相同時，才比較「單日節數」
            return dayLoad[a] - dayLoad[b];
        });
-       
        for (let i = 0; i < needed; i++) {
            if (candidates.length > 0) {
-               const t = candidates.shift(); 
+               const t = candidates.shift();
                if(t) assignTeacher(t, slot);
            }
        }
     });
 
-    // 4. 強制補位 (如果還缺人，無視單日上限，純粹找全校總時數最少且有空的人)
+    // 階段四：終極強制補位 (無視上限，確保不開天窗，一樣找總時數最少的人)
     dayAssignments.forEach((slot: any) => {
         const needed = slot.capacity - slot.teachers.length;
         if (needed <= 0) return;
-        
         let candidates = availableTeachers.filter((t: string) => isTeacherAvailable(t, slot));
         candidates.sort((a: string, b: string) => {
            if (globalLoad[a] !== globalLoad[b]) return globalLoad[a] - globalLoad[b];
            return dayLoad[a] - dayLoad[b];
         });
-        
         for (let i = 0; i < needed; i++) {
            if (candidates.length > 0) {
-               const t = candidates.shift(); 
+               const t = candidates.shift();
                if(t) assignTeacher(t, slot);
            }
         }
@@ -993,6 +971,7 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
 
     setSchedule({ ...newSchedule, [activeDay]: dayAssignments });
   };
+
 
 
   
@@ -1265,11 +1244,23 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
                           onDrop={(e) => handleDrop(e, cls, p)}
                         >
                           <div className="flex flex-wrap gap-0.5 content-start">
-                            {slot.teachers.map((t: string, i: number) => (
-                              <div key={i} draggable onDragStart={(e) => { setDraggedTeacher({name:t, fromClass:cls, fromPeriod:p}); e.dataTransfer.effectAllowed="move"; }} className="cursor-grab active:cursor-grabbing px-1.5 py-0.5 flex items-center text-xs bg-white border border-slate-300 rounded shadow-sm hover:border-indigo-500 hover:text-indigo-600 whitespace-nowrap">
-                                {t}
-                              </div>
-                            ))}
+                          {slot.teachers.map((t: string, i: number) => {
+                              // V6.10: 判斷該老師是否為「非本科補位」
+                              const cInfo = classTeacherInfo[cls];
+                              const isSubstitute = cInfo && cInfo.head !== t && !cInfo.subjects?.some((s:any) => s.teacher === t);
+                              
+                              // 如果是補位，顯示顯眼橙色；否則顯示原本的白色/灰色
+                              const bgClass = isSubstitute 
+                                ? 'bg-orange-100 border-orange-400 text-orange-800 hover:border-orange-600' 
+                                : 'bg-white border-slate-300 text-slate-700 hover:border-indigo-500 hover:text-indigo-600';
+                              
+                              return (
+                                <div key={i} draggable onDragStart={(e) => { setDraggedTeacher({name:t, fromClass:cls, fromPeriod:p}); e.dataTransfer.effectAllowed="move"; }} className={`cursor-grab active:cursor-grabbing px-1.5 py-0.5 flex items-center text-xs border rounded shadow-sm whitespace-nowrap transition-colors ${bgClass}`}>
+                                  {t}
+                                </div>
+                              );
+                            })}
+
                           </div>
                           <button onClick={(e) => {e.stopPropagation(); toggleSlotCapacity(cls, p)}} className="absolute bottom-0 right-0 w-4 h-4 bg-slate-200 hover:bg-slate-300 text-[9px] flex items-center justify-center rounded-tl text-slate-600 font-bold leading-none z-10">{slot.capacity}</button>
                         </div>
