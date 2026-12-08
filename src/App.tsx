@@ -492,6 +492,84 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
 
   // Undo History
   const [history, setHistory] = useState<any[]>([]);
+    // V6.7 資料轉換器 (Data Converter) 的 State
+    const [showConverterModal, setShowConverterModal] = useState(false);
+    const [scheduleCsv, setScheduleCsv] = useState<any>(null);
+    const [roleCsv, setRoleCsv] = useState<any>(null);
+  
+    const handleGenerateTemplate = () => {
+      if (!scheduleCsv || !roleCsv) {
+          alert("請先上載「代課系統時間表」及「老師排序」檔案！");
+          return;
+      }
+      const reader1 = new FileReader();
+      reader1.onload = (e1: any) => {
+          const schedText = e1.target.result;
+          const reader2 = new FileReader();
+          reader2.onload = (e2: any) => {
+              const roleText = e2.target.result;
+              
+              const roleLines = roleText.split('\n').filter((l: string) => l.trim());
+              const roleMap: any = {};
+              const classHeadMap: any = {};
+              
+              roleLines.forEach((l: string) => {
+                  const parts = l.split(',');
+                  if(parts.length >= 2) {
+                      const roleOrClass = parts[0].trim();
+                      const name = parts[1].trim();
+                      if(['副校', '主任', '科任', 'PT', 'TA', 'NET'].includes(roleOrClass)) {
+                          roleMap[name] = roleOrClass === '科任' ? '教師' : roleOrClass;
+                      } else {
+                          roleMap[name] = '教師';
+                          classHeadMap[name] = roleOrClass;
+                      }
+                  }
+              });
+              
+              const schedLines = schedText.split('\n').filter((l: string) => l.trim());
+              const teacherSubjects: any = {};
+              
+              let startIdx = schedLines[0].includes('姓名') ? 1 : 0;
+              for(let i = startIdx; i < schedLines.length; i++) {
+                  const parts = schedLines[i].split(',');
+                  if(parts.length >= 5) {
+                      const name = parts[0].trim();
+                      const cls = parts[3].trim();
+                      const subj = parts[4].trim();
+                      const combo = `${cls} ${subj}`;
+                      if(!teacherSubjects[name]) teacherSubjects[name] = new Set();
+                      teacherSubjects[name].add(combo);
+                  }
+              }
+              
+              let outputCsv = "職位,姓名,簡稱,特別活動,班主任,任教班別及科目\n";
+              Object.keys(teacherSubjects).forEach(name => {
+                  const role = roleMap[name] || '教師';
+                  const short = name.charAt(name.length - 1); // 預設取最後一字
+                  const duty = '';
+                  const classHead = classHeadMap[name] || '';
+                  const subjects = Array.from(teacherSubjects[name]).join('; ');
+                  outputCsv += `${role},${name},${short},${duty},${classHead},${subjects}\n`;
+              });
+              
+              const blob = new Blob(["\uFEFF" + outputCsv], { type: 'text/csv;charset=utf-8;' });
+              const link = document.createElement("a");
+              const url = URL.createObjectURL(blob);
+              link.setAttribute("href", url);
+              link.setAttribute("download", "智能編配_匯入範本.csv");
+              document.body.appendChild(link);
+              link.click();
+              document.body.removeChild(link);
+              setShowConverterModal(false);
+              setScheduleCsv(null);
+              setRoleCsv(null);
+          };
+          reader2.readAsText(roleCsv, csvEncoding);
+      };
+      reader1.readAsText(scheduleCsv, csvEncoding);
+    };
+  
 
   const saveHistory = () => {
     setHistory(prev => {
@@ -945,18 +1023,23 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
         {showConfig && (
           <div className="w-72 bg-white border-r shadow-xl z-10 flex flex-col h-full overflow-y-auto">
              <div className="p-4 space-y-6">
-                {/* 1. Upload */}
-                <div className="bg-indigo-50 p-3 rounded-lg border border-indigo-100">
+                  {/* 1. Upload (V6.7 Updated) */}
+                  <div className="bg-indigo-50 p-3 rounded-lg border border-indigo-100">
                   <div className="flex justify-between items-center mb-2">
-                    <label className="text-[10px] font-bold text-indigo-700 uppercase flex items-center gap-1"><Upload size={12}/> 匯入 CSV</label>
+                    <label className="text-[10px] font-bold text-indigo-700 uppercase flex items-center gap-1"><Upload size={12}/> 匯入總表</label>
                     <select value={csvEncoding} onChange={(e) => setCsvEncoding(e.target.value)} className="text-[9px] border rounded bg-white px-1">
                       <option value="Big5">Big5</option>
                       <option value="UTF-8">UTF-8</option>
                     </select>
                   </div>
-                  <input type="file" accept=".csv" onChange={handleFileUpload} className="block w-full text-[10px]"/>
-                  {isDataLoaded && <div className="mt-1 text-[10px] text-green-600 font-bold">✅ 資料已同步</div>}
+                  <input type="file" accept=".csv" onChange={handleFileUpload} className="block w-full text-[10px] mb-3"/>
+                  
+                  <button onClick={() => setShowConverterModal(true)} className="w-full py-2 bg-indigo-600 text-white text-[10px] rounded font-bold hover:bg-indigo-700 flex items-center justify-center gap-1 shadow-sm transition-all">
+                    <Settings size={12}/> 製作匯入範本 (轉換器)
+                  </button>
+                  {isDataLoaded && <div className="mt-2 text-[10px] text-green-600 font-bold text-center">✅ 資料已同步</div>}
                 </div>
+
 
                 {/* 2. Teacher Pool (New Position) */}
                 <div className="border-b pb-4 mb-4">
@@ -1102,6 +1185,54 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
           </div>
         </div>
       </div>
+
+            {/* V6.7.1 Data Converter Modal (加入編碼切換) */}
+            {showConverterModal && (
+        <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-6 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col animate-scaleIn">
+            <div className="p-4 border-b flex justify-between items-center bg-slate-50">
+              <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2"><Settings className="text-indigo-600" size={20}/> 製作智能編配匯入範本</h2>
+              <button onClick={() => setShowConverterModal(false)} className="p-1 hover:bg-slate-200 rounded-full transition-colors"><X size={18} className="text-slate-500" /></button>
+            </div>
+            <div className="p-6 space-y-4">
+               <div className="bg-blue-50 text-blue-800 p-3 rounded-lg text-xs mb-2">
+                  <p className="font-bold mb-1">💡 操作流程：</p>
+                  <ol className="list-decimal pl-4 space-y-1">
+                     <li>上載「時間表」及「老師排序」CSV</li>
+                     <li>點擊「合併並下載範本」<br/><span className="text-red-500 font-bold">(若下載後呈亂碼，請更改下方編碼再試)</span></li>
+                     <li>填寫範本中的<span className="font-bold">簡稱</span>及<span className="font-bold">特別活動</span>並儲存</li>
+                     <li>於左側面板「匯入總表」正式上載</li>
+                  </ol>
+               </div>
+               
+               {/* 新增的編碼切換區塊 */}
+               <div className="flex justify-between items-center bg-slate-100 p-2 rounded border border-slate-200">
+                 <label className="text-xs font-bold text-slate-600">讀取檔案編碼：</label>
+                 <select value={csvEncoding} onChange={(e) => setCsvEncoding(e.target.value)} className="text-xs border border-slate-300 rounded bg-white px-2 py-1 outline-none focus:border-indigo-500">
+                    <option value="Big5">Big5 (傳統系統/Excel 常用)</option>
+                    <option value="UTF-8">UTF-8 (Google Sheet/新系統常用)</option>
+                 </select>
+               </div>
+
+               <div className="pt-2">
+                 <label className="text-xs font-bold text-slate-600 block mb-1">1. 上載「代課系統時間表.csv」</label>
+                 <input type="file" accept=".csv" onChange={(e: any) => setScheduleCsv(e.target.files[0])} className="block w-full text-xs border rounded p-1"/>
+               </div>
+               <div>
+                 <label className="text-xs font-bold text-slate-600 block mb-1">2. 上載「老師排序.csv」</label>
+                 <input type="file" accept=".csv" onChange={(e: any) => setRoleCsv(e.target.files[0])} className="block w-full text-xs border rounded p-1"/>
+               </div>
+            </div>
+            <div className="p-4 border-t bg-slate-50 flex justify-end gap-2">
+               <button onClick={() => setShowConverterModal(false)} className="px-4 py-2 bg-white border border-slate-300 text-slate-700 rounded-lg text-xs font-bold hover:bg-slate-100">取消</button>
+               <button onClick={handleGenerateTemplate} disabled={!scheduleCsv || !roleCsv} className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1 ${scheduleCsv && roleCsv ? 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm' : 'bg-slate-200 text-slate-400 cursor-not-allowed'}`}>
+                  <Download size={14}/> 合併並下載範本
+               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
 
       {showStatsModal && (
         <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-6 backdrop-blur-sm animate-fadeIn">
