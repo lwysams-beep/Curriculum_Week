@@ -38,7 +38,13 @@ import {
   Layers,
   Undo2,
   Eye,
-  EyeOff
+  EyeOff,
+  Lock,
+  FolderOpen,
+  KeyRound,
+  Plus,
+  ArrowLeft,
+  Check
 } from 'lucide-react';
 import { 
   BarChart as RechartBar, 
@@ -58,7 +64,29 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 // @ts-ignore
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 // @ts-ignore
-import { getFirestore, doc, setDoc, onSnapshot, getDoc } from 'firebase/firestore';
+import { getFirestore, doc, setDoc, onSnapshot, getDoc, collection, deleteDoc } from 'firebase/firestore';
+import {
+  SysConfig,
+  StaffingState,
+  SavePayload,
+  SaveRecord,
+  createDefaultStaffingState,
+  createSaveRecord,
+  updateSaveRecord,
+  loadLocalSaves,
+  persistLocalSaves,
+  loadDeletedSaveIds,
+  markSaveIdDeleted,
+  clearDeletedSaveId,
+  mergeSaves,
+  sortSavesByUpdatedAt,
+  formatSaveDate,
+} from './saveManager';
+import {
+  PinVerifyModal,
+  SaveFormModal,
+  SaveManagerModal,
+} from './components/SaveModals';
 
 // ==========================================
 // SECTION 0: SAFETY & CONFIG
@@ -189,70 +217,184 @@ const ALL_CLASSES = STAFFING_LEVELS.flatMap(lvl => CLASS_SUFFIXES.map(s => `${lv
 // SECTION 2: COMPONENTS
 // ==========================================
 
-const SetupWizard = ({ onComplete }: { onComplete: (config: any) => void }) => {
+const SetupWizard = ({
+  onComplete,
+  saves,
+  onLoadSave,
+  onDeleteSave,
+}: {
+  onComplete: (config: SysConfig) => void;
+  saves: SaveRecord[];
+  onLoadSave: (save: SaveRecord) => void;
+  onDeleteSave: (save: SaveRecord) => void;
+}) => {
   const [selectedGrades, setSelectedGrades] = useState<string[]>(['P1', 'P2', 'P3', 'P4', 'P5', 'P6']);
   const [daysCount, setDaysCount] = useState(4);
   const [periodsCount, setPeriodsCount] = useState(6);
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]); 
+  const [pendingPinAction, setPendingPinAction] = useState<{ type: 'load' | 'delete'; save: SaveRecord } | null>(null);
 
   const toggleGrade = (grade: string) => {
     setSelectedGrades(prev => prev.includes(grade) ? prev.filter(g => g !== grade) : [...prev, grade].sort());
   };
 
   return (
-    <div className="h-screen w-full bg-slate-50 flex items-center justify-center font-sans p-4">
-      <div className="max-w-4xl w-full bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-200 p-8 md:p-12 flex flex-col animate-fadeIn">
-        <div className="mb-10 text-center">
-          <div className="inline-block bg-indigo-600 p-4 rounded-2xl mb-4 shadow-lg shadow-indigo-200"><Brain size={48} className="text-white" /></div>
-          <h1 className="text-4xl font-black text-slate-800 mb-2 tracking-tight">課程指揮中心 <span className="text-indigo-600">V6.6</span></h1>
-          <p className="text-slate-500 font-medium">Smart Pool Sync • Undo Function • Cloud Deep</p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-12 mb-10">
-          <div className="space-y-6">
-            <div>
-              <label className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 block">參與年級</label>
-              <div className="grid grid-cols-3 gap-3">
-                {STAFFING_LEVELS.map(level => (
-                  <button key={level} onClick={() => toggleGrade(level)} className={`py-3 rounded-lg border-2 text-sm font-bold transition-all ${selectedGrades.includes(level) ? 'border-indigo-600 bg-indigo-50 text-indigo-700' : 'border-slate-100 bg-white text-slate-400 hover:bg-slate-50'}`}>
-                    {level}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div>
-               <label className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 block flex items-center gap-2"><Calendar size={14}/> 活動開始日期</label>
-               <input type="date" value={startDate} onChange={(e: any) => setStartDate(e.target.value)} className="w-full border-2 border-slate-200 rounded-lg px-4 py-3 text-slate-700 font-bold outline-none focus:border-indigo-600 focus:bg-indigo-50 transition-colors"/>
-            </div>
-          </div>
-          <div className="space-y-8">
-            <div className="bg-slate-50 p-6 rounded-xl border border-slate-200">
-                <div className="mb-6">
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 block flex items-center gap-2"><Clock size={14}/> 活動日數</label>
-                  <div className="flex items-center gap-4">
-                    <input type="range" min="1" max="5" value={daysCount} onChange={(e: any) => setDaysCount(parseInt(e.target.value))} className="flex-1 accent-indigo-600 h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer"/>
-                    <span className="text-2xl font-black text-indigo-600 w-12 text-center">{daysCount}</span>
-                  </div>
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 block flex items-center gap-2"><Clock size={14}/> 每日堂數</label>
-                  <div className="flex items-center gap-4">
-                    <input type="range" min="4" max="9" value={periodsCount} onChange={(e: any) => setPeriodsCount(parseInt(e.target.value))} className="flex-1 accent-indigo-600 h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer"/>
-                    <span className="text-2xl font-black text-indigo-600 w-12 text-center">{periodsCount}</span>
-                  </div>
-                </div>
-            </div>
-            <div className={`flex items-center gap-3 text-xs p-3 rounded border font-bold ${isFirebaseReady ? 'bg-green-50 text-green-700 border-green-200' : 'bg-orange-50 text-orange-700 border-orange-200'}`}>
-               <Cloud size={16}/>
+    <div className="min-h-screen w-full bg-slate-50 flex items-center justify-center font-sans p-4 overflow-y-auto">
+      <div className="max-w-5xl w-full bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-200 p-6 md:p-10 flex flex-col animate-fadeIn my-4">
+        <div className="mb-8 text-center">
+          <div className="inline-block bg-indigo-600 p-3.5 rounded-2xl mb-3 shadow-lg shadow-indigo-200"><Brain size={40} className="text-white" /></div>
+          <h1 className="text-3xl md:text-4xl font-black text-slate-800 mb-1.5 tracking-tight">課程指揮中心 <span className="text-indigo-600">V6.6</span></h1>
+          <p className="text-slate-500 font-medium text-sm">Smart Pool Sync • 4-Digit PIN Saves • Cloud Deep</p>
+          <div className="mt-3 flex justify-center">
+            <div className={`inline-flex items-center gap-2 text-xs px-3 py-1 rounded-full border font-bold ${isFirebaseReady ? 'bg-green-50 text-green-700 border-green-200' : 'bg-orange-50 text-orange-700 border-orange-200'}`}>
+               <Cloud size={14}/>
                <span>{isFirebaseReady ? "雲端資料庫已連線 (Online)" : "離線模式 (Local Only)"}</span>
             </div>
           </div>
         </div>
 
-        <button onClick={() => onComplete({ selectedGrades, daysCount, periodsCount, startDate })} disabled={selectedGrades.length === 0} className={`w-full py-4 rounded-xl font-bold text-lg flex items-center justify-center gap-2 transition-all ${selectedGrades.length > 0 ? 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-xl hover:shadow-2xl hover:-translate-y-1' : 'bg-slate-200 text-slate-400 cursor-not-allowed'}`}>
-          啟動指揮中心 <ArrowRight size={20} />
-        </button>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          {/* 左側：讀取已保護存檔 */}
+          <div className="lg:col-span-6 flex flex-col bg-slate-50 rounded-2xl border border-slate-200 p-5">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-base font-black text-slate-800 flex items-center gap-2">
+                <FolderOpen size={18} className="text-indigo-600" />
+                讀取已儲存的設定 ({saves.length})
+              </h2>
+              <span className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
+                <Lock size={12} /> 4位密碼保護
+              </span>
+            </div>
+
+            {saves.length === 0 ? (
+              <div className="flex-1 min-h-[260px] flex flex-col items-center justify-center text-center border-2 border-dashed border-slate-200 rounded-xl bg-white p-6">
+                <Lock size={36} className="text-slate-300 mb-3" />
+                <p className="text-sm font-bold text-slate-500">尚未有任何存檔</p>
+                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                  請先在右側完成基本設定並啟動系統，<br/>之後即可隨時儲存並設定 4 位密碼保護，下次直接載入。
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+                {saves.map((save) => (
+                  <div
+                    key={save.id}
+                    className="bg-white rounded-xl border border-slate-200 hover:border-indigo-400 p-4 shadow-sm transition-all group"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <Lock size={14} className="text-indigo-600 flex-shrink-0" />
+                          <span className="font-bold text-slate-800 truncate">{save.name}</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 mt-2 text-[11px]">
+                          <span className="bg-slate-100 text-slate-600 px-2 py-0.5 rounded font-medium">{save.summary.startDate}</span>
+                          <span className="bg-slate-100 text-slate-600 px-2 py-0.5 rounded font-medium">{save.summary.daysCount}日 × {save.summary.periodsCount}節</span>
+                          <span className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded font-bold">{save.summary.teacherCount}位教師</span>
+                          <span className="bg-red-50 text-red-600 px-2 py-0.5 rounded font-bold">已排除 {save.summary.excludedCount}位</span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-1.5">
+                          儲存於：{formatSaveDate(save.updatedAt)}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        <button
+                          onClick={() => setPendingPinAction({ type: 'load', save })}
+                          className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow-sm"
+                        >
+                          <KeyRound size={13} />
+                          載入
+                        </button>
+                        <button
+                          onClick={() => setPendingPinAction({ type: 'delete', save })}
+                          className="p-2 bg-slate-100 hover:bg-red-50 text-slate-400 hover:text-red-600 rounded-lg transition-colors"
+                          title="刪除存檔"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 右側：建立新設定 */}
+          <div className="lg:col-span-6 flex flex-col justify-between bg-white rounded-2xl border border-slate-200 p-5">
+            <div>
+              <h2 className="text-base font-black text-slate-800 flex items-center gap-2 mb-4">
+                <Plus size={18} className="text-indigo-600" />
+                建立新課程設定
+              </h2>
+
+              <div className="space-y-5">
+                <div>
+                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2.5 block">參與年級</label>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {STAFFING_LEVELS.map(level => (
+                      <button key={level} onClick={() => toggleGrade(level)} className={`py-2.5 rounded-lg border-2 text-sm font-bold transition-all ${selectedGrades.includes(level) ? 'border-indigo-600 bg-indigo-50 text-indigo-700' : 'border-slate-100 bg-white text-slate-400 hover:bg-slate-50'}`}>
+                        {level}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 block flex items-center gap-2"><Calendar size={14}/> 活動開始日期</label>
+                  <input type="date" value={startDate} onChange={(e: any) => setStartDate(e.target.value)} className="w-full border-2 border-slate-200 rounded-lg px-4 py-2.5 text-slate-700 font-bold outline-none focus:border-indigo-600 focus:bg-indigo-50 transition-colors"/>
+                </div>
+
+                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-4">
+                  <div>
+                    <label className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5 block flex items-center gap-2"><Clock size={14}/> 活動日數</label>
+                    <div className="flex items-center gap-4">
+                      <input type="range" min="1" max="5" value={daysCount} onChange={(e: any) => setDaysCount(parseInt(e.target.value))} className="flex-1 accent-indigo-600 h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer"/>
+                      <span className="text-xl font-black text-indigo-600 w-10 text-center">{daysCount}</span>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5 block flex items-center gap-2"><Clock size={14}/> 每日堂數</label>
+                    <div className="flex items-center gap-4">
+                      <input type="range" min="4" max="9" value={periodsCount} onChange={(e: any) => setPeriodsCount(parseInt(e.target.value))} className="flex-1 accent-indigo-600 h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer"/>
+                      <span className="text-xl font-black text-indigo-600 w-10 text-center">{periodsCount}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <button onClick={() => onComplete({ selectedGrades, daysCount, periodsCount, startDate })} disabled={selectedGrades.length === 0} className={`w-full mt-6 py-3.5 rounded-xl font-bold text-base flex items-center justify-center gap-2 transition-all ${selectedGrades.length > 0 ? 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-lg hover:shadow-xl' : 'bg-slate-200 text-slate-400 cursor-not-allowed'}`}>
+              建立並啟動指揮中心 <ArrowRight size={18} />
+            </button>
+          </div>
+        </div>
       </div>
+
+      {pendingPinAction && (
+        <PinVerifyModal
+          save={pendingPinAction.save}
+          actionTitle={pendingPinAction.type === 'load' ? '解鎖並載入存檔' : '刪除存檔'}
+          actionDescription={
+            pendingPinAction.type === 'load'
+              ? '載入後將直接恢復此存檔的所有時間、教師名單、已排除名單及編配表。'
+              : '刪除後無法復原，請輸入 4 位密碼確認刪除。'
+          }
+          confirmLabel={pendingPinAction.type === 'delete' ? '驗證並刪除' : '解鎖載入'}
+          confirmDanger={pendingPinAction.type === 'delete'}
+          onVerifySuccess={() => {
+            const { type, save } = pendingPinAction;
+            setPendingPinAction(null);
+            if (type === 'load') {
+              onLoadSave(save);
+            } else {
+              onDeleteSave(save);
+            }
+          }}
+          onClose={() => setPendingPinAction(null)}
+        />
+      )}
     </div>
   );
 };
@@ -299,18 +441,29 @@ const DashboardView = ({ config }: any) => {
   );
 };
 
-const VenueAllocationSystem = ({ config, activeDay }: { config: any, activeDay: string }) => {
+const VenueAllocationSystem = ({
+  config,
+  activeDay,
+  schedule,
+  setSchedule,
+}: {
+  config: SysConfig;
+  activeDay: string;
+  schedule: Record<string, any>;
+  setSchedule: (updater: any, markDirty?: boolean) => void;
+}) => {
   const VENUES = ['禮堂', '雨天操場'];
-  const [schedule, setSchedule] = useState<any>({});
   const [draggedClass, setDraggedClass] = useState<any>(null);
   const [activeGradeFilter, setActiveGradeFilter] = useState<string>('ALL');
 
   useEffect(() => {
     setSchedule((prev: any) => {
+      let changed = false;
       const newSched = { ...prev };
       for (let d = 1; d <= config.daysCount; d++) {
         const dayKey = `Day ${d}`;
         if (!newSched[dayKey]) {
+          changed = true;
           newSched[dayKey] = {};
           VENUES.forEach(v => {
             newSched[dayKey][v] = {};
@@ -318,8 +471,8 @@ const VenueAllocationSystem = ({ config, activeDay }: { config: any, activeDay: 
           });
         }
       }
-      return newSched;
-    });
+      return changed ? newSched : prev;
+    }, false);
   }, [config]);
 
   const handleDragStart = (e: any, classId: string) => { setDraggedClass(classId); e.dataTransfer.effectAllowed = "copy"; };
@@ -464,28 +617,68 @@ const AiDesignView = () => {
 };
 
 // --- Staffing System (V6.6) ---
-const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
+const StaffingSystem = ({
+  config,
+  activeDay,
+  setActiveDay,
+  staffingState,
+  setStaffingState,
+  saveLoadToken,
+  onQuickSave,
+  onOpenSaveManager,
+}: {
+  config: SysConfig;
+  activeDay: string;
+  setActiveDay: (d: string) => void;
+  staffingState: StaffingState;
+  setStaffingState: (updater: (prev: StaffingState) => StaffingState, markDirty?: boolean) => void;
+  saveLoadToken: number;
+  onQuickSave: () => void;
+  onOpenSaveManager: () => void;
+}) => {
   const [showConfig, setShowConfig] = useState(true);
-  const [defaultCapacity, setDefaultCapacity] = useState(2); 
-  const [schedule, setSchedule] = useState<any>({});
   const [showStatsModal, setShowStatsModal] = useState(false);
   const [draggedTeacher, setDraggedTeacher] = useState<any>(null);
   const [selectedClassInfo, setSelectedClassInfo] = useState<any>(null);
   const [csvEncoding, setCsvEncoding] = useState('Big5');
-  const [isSaving, setIsSaving] = useState(false);
-  
-  // Data State
-  const [teacherList, setTeacherList] = useState<any[]>([]); 
-  const [teacherDetails, setTeacherDetails] = useState<any>({}); 
-  const [classTeacherInfo, setClassTeacherInfo] = useState<any>({});
-  const [isDataLoaded, setIsDataLoaded] = useState(false);
+  const [isImportingCloud, setIsImportingCloud] = useState(false);
 
-  // States
-  const [assignMode, setAssignMode] = useState<'AVERAGE' | 'JOB_BASED'>('AVERAGE');
-  const [excludedTeachers, setExcludedTeachers] = useState<string[]>([]);
-  const [jobTargets, setJobTargets] = useState<any>({ '副校長': 1, '主任': 3 });
+  const {
+    defaultCapacity,
+    schedule,
+    teacherList,
+    teacherDetails,
+    classTeacherInfo,
+    isDataLoaded,
+    assignMode,
+    excludedTeachers,
+    jobTargets,
+    autoExcludedReasons,
+  } = staffingState;
+
+  const setDefaultCapacity = (val: number) =>
+    setStaffingState((p) => ({ ...p, defaultCapacity: val }));
+
+  const setSchedule = (updater: any, markDirty = true) =>
+    setStaffingState((p) => {
+      const nextSchedule = typeof updater === 'function' ? updater(p.schedule) : updater;
+      if (nextSchedule === p.schedule) return p;
+      return { ...p, schedule: nextSchedule };
+    }, markDirty);
+
+  const setAssignMode = (mode: 'AVERAGE' | 'JOB_BASED') =>
+    setStaffingState((p) => ({ ...p, assignMode: mode }));
+
+  const setExcludedTeachers = (updater: string[] | ((prev: string[]) => string[])) =>
+    setStaffingState((p) => ({
+      ...p,
+      excludedTeachers: typeof updater === 'function' ? updater(p.excludedTeachers) : updater,
+    }));
+
+  const setJobTargets = (targets: Record<string, number>) =>
+    setStaffingState((p) => ({ ...p, jobTargets: targets }));
+
   const [activePoolPeriod, setActivePoolPeriod] = useState(1);
-  const [autoExcludedReasons, setAutoExcludedReasons] = useState<any>({}); 
   
   // V6.6: Selection State for highlighting cell
   const [activeCell, setActiveCell] = useState<{classId: string, period: number} | null>(null);
@@ -496,6 +689,12 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
     const [showConverterModal, setShowConverterModal] = useState(false);
     const [scheduleCsv, setScheduleCsv] = useState<any>(null);
     const [roleCsv, setRoleCsv] = useState<any>(null);
+
+  useEffect(() => {
+    setHistory([]);
+    setSelectedClassInfo(null);
+    setActiveCell(null);
+  }, [saveLoadToken]);
   
     const handleGenerateTemplate = () => {
       if (!scheduleCsv || !roleCsv) {
@@ -585,53 +784,38 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
     setHistory(prev => prev.slice(0, -1));
   };
 
-  // Load Data
-  useEffect(() => {
-    if (!isFirebaseReady || !db) return;
-    const unsubT = onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'teachers', 'main_list'), (docSnap: any) => {
-      if (docSnap.exists()) {
-        const d = docSnap.data();
-        if (d.teacherList) {
-          setTeacherList(d.teacherList);
-          setTeacherDetails(d.teacherDetails || {});
-          setClassTeacherInfo(d.classTeacherInfo || {});
-          if(d.autoExcludedReasons) setAutoExcludedReasons(d.autoExcludedReasons);
-          if(d.excludedTeachers) {
-             setExcludedTeachers(prev => [...new Set([...prev, ...d.excludedTeachers])]);
-          }
-          setIsDataLoaded(true);
-        }
-      }
-    });
-    const unsubS = onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'schedules', activeDay), (docSnap: any) => {
-      if (docSnap.exists()) {
-        const d = docSnap.data();
-        if (d.slots) setSchedule((p: any) => ({ ...p, [activeDay]: d.slots }));
-      }
-    });
-    return () => { unsubT(); unsubS(); };
-  }, [user, activeDay]);
-
-  // V6.5: Updated Save Logic to persist Exclusions
-  const handleSaveToCloud = async () => {
+  // Optional manual import from legacy cloud teachers list (never auto-overwrites loaded saves)
+  const handleImportFromLegacyCloud = async () => {
     if (!isFirebaseReady || !db) return alert("Firebase 未連線");
-    setIsSaving(true);
+    setIsImportingCloud(true);
     try {
-      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'schedules', activeDay), {
-        slots: schedule[activeDay] || [],
-        updatedAt: new Date().toISOString()
-      });
-      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'config'), config);
-      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'teachers', 'main_list'), {
-         excludedTeachers: excludedTeachers, 
-      }, { merge: true });
-
-      alert("✅ 編配資料及排斥名單已儲存至雲端！");
+      const docSnap = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'teachers', 'main_list'));
+      if (!docSnap.exists()) {
+        alert("雲端找不到舊教師名單");
+        return;
+      }
+      const d = docSnap.data();
+      if (d.teacherList) {
+        setStaffingState((prev) => ({
+          ...prev,
+          teacherList: d.teacherList,
+          teacherDetails: d.teacherDetails || {},
+          classTeacherInfo: d.classTeacherInfo || {},
+          autoExcludedReasons: d.autoExcludedReasons || prev.autoExcludedReasons,
+          excludedTeachers: d.excludedTeachers
+            ? [...new Set([...prev.excludedTeachers, ...d.excludedTeachers])]
+            : prev.excludedTeachers,
+          isDataLoaded: true,
+        }));
+        alert(`✅ 已從雲端匯入 ${d.teacherList.length} 位教師資料！請記得儲存存檔。`);
+      } else {
+        alert("雲端教師名單為空");
+      }
     } catch (e) {
       console.error(e);
-      alert("儲存失敗");
+      alert("從雲端匯入失敗，請改用 CSV 匯入。");
     } finally {
-      setIsSaving(false);
+      setIsImportingCloud(false);
     }
   };
 
@@ -646,7 +830,7 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
           for(let p=1; p<=config.periodsCount; p++) {
               const slot = dayData.find((s:any) => s.classId === cls && s.period === p);
               if(slot && slot.teachers.length > 0) {
-                  rows.push([cls, `P${p}`, slot.teachers.join('; '), slot.capacity]);
+                  rows.push([cls, `P${p}`, slot.teachers.join('; '), String(slot.capacity)]);
               }
           }
       });
@@ -737,32 +921,40 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
       });
 
       const sorted = newTeachers.sort();
-      setTeacherList(sorted);
-      setTeacherDetails(newDetails);
-      setClassTeacherInfo(newClassInfo);
-      setExcludedTeachers(prev => [...new Set([...prev, ...newExclusions])]);
-      setAutoExcludedReasons(prev => ({...prev, ...newReasons}));
-      setIsDataLoaded(true);
+      setStaffingState((prev) => ({
+        ...prev,
+        teacherList: sorted,
+        teacherDetails: newDetails,
+        classTeacherInfo: newClassInfo,
+        excludedTeachers: [...new Set([...prev.excludedTeachers, ...newExclusions])],
+        autoExcludedReasons: { ...prev.autoExcludedReasons, ...newReasons },
+        isDataLoaded: true,
+      }));
       
+      let cloudSynced = false;
       if (isFirebaseReady && db) {
-        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'teachers', 'main_list'), {
-          teacherList: sorted,
-          teacherDetails: newDetails,
-          classTeacherInfo: newClassInfo,
-          excludedTeachers: newExclusions,
-          autoExcludedReasons: newReasons
-        }, { merge: true });
-        
-        let msg = "✅ 總時間表及特別職務匯入成功！";
-        if (newExclusions.length > 0) {
-            msg += `\n已自動將 ${newExclusions.length} 位有特別活動的老師加入「不可編堂名單」。`;
+        try {
+          await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'teachers', 'main_list'), {
+            teacherList: sorted,
+            teacherDetails: newDetails,
+            classTeacherInfo: newClassInfo,
+            excludedTeachers: newExclusions,
+            autoExcludedReasons: newReasons
+          }, { merge: true });
+          cloudSynced = true;
+        } catch (err) {
+          console.warn("Cloud teacher sync skipped:", err);
         }
-        alert(msg);
-
-      } else {
-        let msg = "✅ 總時間表及特別職務匯入成功 (離線模式)！";
-        alert(msg);
       }
+
+      let msg = cloudSynced
+        ? "✅ 總時間表及特別職務匯入成功！"
+        : "✅ 總時間表及特別職務匯入成功 (本機模式)！";
+      if (newExclusions.length > 0) {
+        msg += `\n已自動將 ${newExclusions.length} 位有特別活動的老師加入「不可編堂名單」。`;
+      }
+      msg += "\n記得點擊上方「儲存存檔」將名單與設定保存到存檔內。";
+      alert(msg);
     };
     reader.readAsText(file, csvEncoding);
   };
@@ -781,7 +973,7 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
         });
       }
       return next;
-    });
+    }, false);
   }, [config, defaultCapacity, activeDay]);
 
   const handleCapacityChange = (newCap: number) => {
@@ -980,24 +1172,6 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
      saveHistory();
      setSchedule((prev: any) => ({ ...prev, [activeDay]: prev[activeDay].map((slot: any) => ({ ...slot, teachers: [] })) }));
   };
-
-    // V6.9: 本機暫存與讀取功能
-    const handleLocalSave = () => {
-      localStorage.setItem('smart_schedule_save_v6', JSON.stringify(schedule));
-      alert("✅ 整個時間表進度已暫存於瀏覽器！");
-    };
-  
-    const handleLocalLoad = () => {
-      const saved = localStorage.getItem('smart_schedule_save_v6');
-      if (saved) {
-          if (window.confirm("確定要讀取暫存進度？目前的畫面將被覆蓋。")) {
-              saveHistory(); 
-              setSchedule(JSON.parse(saved));
-          }
-      } else {
-          alert("找不到暫存的進度！");
-      }
-    };
   
 
   const toggleExcluded = (t: string) => {
@@ -1085,9 +1259,9 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
            <button onClick={() => setShowStatsModal(true)} className="flex items-center gap-1 px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded text-xs font-bold hover:bg-slate-50"><BarChart size={14}/> 統計</button>
            <button onClick={handleAutoAssign} className={`flex items-center gap-1 px-3 py-1.5 bg-indigo-600 text-white rounded text-xs font-bold hover:bg-indigo-700 shadow-sm`}><Calculator size={14}/> 智能編配</button>
            
-           {/* V6.9 新增 Save / Load */}
-           <button onClick={handleLocalSave} className="flex items-center gap-1 px-3 py-1.5 bg-yellow-500 text-white rounded text-xs font-bold hover:bg-yellow-600 shadow-sm"><Save size={14}/> 暫存</button>
-           <button onClick={handleLocalLoad} className="flex items-center gap-1 px-3 py-1.5 bg-cyan-600 text-white rounded text-xs font-bold hover:bg-cyan-700 shadow-sm"><Database size={14}/> 讀取</button>
+           {/* Unified Save / Load */}
+           <button onClick={onQuickSave} className="flex items-center gap-1 px-3 py-1.5 bg-emerald-600 text-white rounded text-xs font-bold hover:bg-emerald-700 shadow-sm"><Save size={14}/> 儲存進度</button>
+           <button onClick={onOpenSaveManager} className="flex items-center gap-1 px-3 py-1.5 bg-cyan-600 text-white rounded text-xs font-bold hover:bg-cyan-700 shadow-sm"><FolderOpen size={14}/> 讀取 / 存檔</button>
            
            <button onClick={handleExportCSV} className="flex items-center gap-1 px-3 py-1.5 bg-slate-800 text-white rounded text-xs font-bold hover:bg-black"><Download size={14}/> 匯出</button>
            <button onClick={handleClearDay} className="flex items-center gap-1 px-3 py-1.5 text-red-600 hover:bg-red-50 rounded text-xs font-bold"><Trash2 size={14}/></button>
@@ -1113,7 +1287,12 @@ const StaffingSystem = ({ config, activeDay, setActiveDay, user }: any) => {
                   <button onClick={() => setShowConverterModal(true)} className="w-full py-2 bg-indigo-600 text-white text-[10px] rounded font-bold hover:bg-indigo-700 flex items-center justify-center gap-1 shadow-sm transition-all">
                     <Settings size={12}/> 製作匯入範本 (轉換器)
                   </button>
-                  {isDataLoaded && <div className="mt-2 text-[10px] text-green-600 font-bold text-center">✅ 資料已同步</div>}
+                  {isFirebaseReady && (
+                    <button onClick={handleImportFromLegacyCloud} disabled={isImportingCloud} className="w-full mt-1.5 py-1.5 bg-white border border-indigo-200 text-indigo-700 text-[10px] rounded font-bold hover:bg-indigo-100 flex items-center justify-center gap-1 transition-all">
+                      <Cloud size={12}/> {isImportingCloud ? '匯入中...' : '從雲端舊名單匯入'}
+                    </button>
+                  )}
+                  {isDataLoaded && <div className="mt-2 text-[10px] text-green-600 font-bold text-center">✅ 資料已同步 ({teacherList.length} 位教師)</div>}
                 </div>
 
 
@@ -1366,18 +1545,248 @@ const AppContent = () => {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isSystemStarted, setIsSystemStarted] = useState(false);
-  const [sysConfig, setSysConfig] = useState<any>(null);
+  const [sysConfig, setSysConfig] = useState<SysConfig | null>(null);
   const [activeDay, setActiveDay] = useState('Day 1');
+  const [staffingState, setStaffingStateRaw] = useState<StaffingState>(() => createDefaultStaffingState());
+  const [venueSchedule, setVenueScheduleRaw] = useState<Record<string, any>>({});
+
+  const [saves, setSaves] = useState<SaveRecord[]>(() => loadLocalSaves());
+  const [activeSaveId, setActiveSaveId] = useState<string | null>(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [saveLoadToken, setSaveLoadToken] = useState(0);
+  const [showSaveManager, setShowSaveManager] = useState(false);
+  const [showCreateSaveModal, setShowCreateSaveModal] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
   const user = useAuth();
 
-  const handleWizardComplete = (config: any) => {
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+  };
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const t = setTimeout(() => setToastMessage(null), 3200);
+    return () => clearTimeout(t);
+  }, [toastMessage]);
+
+  // Sync saves with Firebase Firestore if available (localStorage remains instant primary)
+  useEffect(() => {
+    if (!isFirebaseReady || !db) return;
+    try {
+      const savesCol = collection(db, 'artifacts', appId, 'public', 'data', 'saves');
+      const unsub = onSnapshot(
+        savesCol,
+        (snapshot: any) => {
+          const cloudSaves: SaveRecord[] = [];
+          snapshot.forEach((d: any) => {
+            const val = d.data();
+            if (val && val.id && val.pinHash && val.data) {
+              cloudSaves.push(val as SaveRecord);
+            }
+          });
+          setSaves((prevLocal) => {
+            const deletedIds = loadDeletedSaveIds();
+            const merged = mergeSaves(prevLocal, cloudSaves, deletedIds);
+            persistLocalSaves(merged);
+            return merged;
+          });
+        },
+        (err: any) => {
+          console.warn('Cloud saves sync unavailable (using local storage):', err);
+        }
+      );
+      return () => unsub();
+    } catch (e) {
+      console.warn('Failed to attach cloud saves listener:', e);
+    }
+  }, [user]);
+
+  const setStaffingState = (
+    updater: (prev: StaffingState) => StaffingState,
+    markDirty = true
+  ) => {
+    setStaffingStateRaw((prev) => {
+      const next = updater(prev);
+      if (next !== prev && markDirty) {
+        setHasUnsavedChanges(true);
+      }
+      return next;
+    });
+  };
+
+  const setVenueSchedule = (updater: any, markDirty = true) => {
+    setVenueScheduleRaw((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      if (next !== prev && markDirty) {
+        setHasUnsavedChanges(true);
+      }
+      return next;
+    });
+  };
+
+  const syncRecordToCloud = async (record: SaveRecord) => {
+    if (!isFirebaseReady || !db) return false;
+    try {
+      clearDeletedSaveId(record.id);
+      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'saves', record.id), record);
+      return true;
+    } catch (e) {
+      console.warn('Cloud save write failed (kept locally):', e);
+      return false;
+    }
+  };
+
+  const removeRecordFromCloud = async (id: string) => {
+    markSaveIdDeleted(id);
+    if (!isFirebaseReady || !db) return;
+    try {
+      await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'saves', id));
+    } catch (e) {
+      console.warn('Cloud save delete failed (removed locally):', e);
+    }
+  };
+
+  const buildCurrentPayload = (): SavePayload => ({
+    sysConfig: sysConfig!,
+    activeDay,
+    activeTab,
+    staffing: staffingState,
+    venueSchedule,
+  });
+
+  const handleWizardComplete = (config: SysConfig) => {
     setSysConfig(config);
+    setActiveDay('Day 1');
+    setActiveTab('dashboard');
+    setStaffingStateRaw(createDefaultStaffingState());
+    setVenueScheduleRaw({});
+    setActiveSaveId(null);
+    setHasUnsavedChanges(false);
+    setSaveLoadToken((t) => t + 1);
     setIsSystemStarted(true);
   };
 
-  if (!isSystemStarted) {
-    return <SetupWizard onComplete={handleWizardComplete} />;
+  const handleLoadSave = (save: SaveRecord) => {
+    const payload = JSON.parse(JSON.stringify(save.data)) as SavePayload;
+    setSysConfig(payload.sysConfig);
+    setActiveDay(payload.activeDay || 'Day 1');
+    setActiveTab(payload.activeTab || 'staff');
+    setStaffingStateRaw({
+      ...createDefaultStaffingState(),
+      ...(payload.staffing || {}),
+    });
+    setVenueScheduleRaw(payload.venueSchedule || {});
+    setActiveSaveId(save.id);
+    setHasUnsavedChanges(false);
+    setSaveLoadToken((t) => t + 1);
+    setIsSystemStarted(true);
+    showToast(`🔓 已載入存檔「${save.name}」`);
+  };
+
+  const handleCreateSave = async (name: string, pin: string) => {
+    if (!sysConfig) return;
+    const record = createSaveRecord(name, pin, buildCurrentPayload());
+    setSaves((prev) => {
+      const next = sortSavesByUpdatedAt([record, ...prev]);
+      persistLocalSaves(next);
+      return next;
+    });
+    setActiveSaveId(record.id);
+    setHasUnsavedChanges(false);
+    const cloudOk = await syncRecordToCloud(record);
+    showToast(
+      cloudOk
+        ? `✅ 已建立加密存檔「${record.name}」（本機 + 雲端）`
+        : `✅ 已建立加密存檔「${record.name}」（本機）`
+    );
+  };
+
+  const handleOverwriteSave = async (target: SaveRecord) => {
+    if (!sysConfig) return;
+    const updated = updateSaveRecord(target, buildCurrentPayload());
+    setSaves((prev) => {
+      const next = sortSavesByUpdatedAt(
+        prev.map((s) => (s.id === updated.id ? updated : s))
+      );
+      persistLocalSaves(next);
+      return next;
+    });
+    setActiveSaveId(updated.id);
+    setHasUnsavedChanges(false);
+    const cloudOk = await syncRecordToCloud(updated);
+    showToast(
+      cloudOk
+        ? `✅ 已儲存至「${updated.name}」（本機 + 雲端）`
+        : `✅ 已儲存至「${updated.name}」（本機）`
+    );
+  };
+
+  const handleQuickSave = () => {
+    const current = saves.find((s) => s.id === activeSaveId);
+    if (current) {
+      handleOverwriteSave(current);
+    } else {
+      setShowCreateSaveModal(true);
+    }
+  };
+
+  const handleEditSaveMeta = async (
+    target: SaveRecord,
+    newName: string,
+    newPin: string
+  ) => {
+    const updated = updateSaveRecord(target, target.data, {
+      newName,
+      newPin: newPin || undefined,
+    });
+    setSaves((prev) => {
+      const next = sortSavesByUpdatedAt(
+        prev.map((s) => (s.id === updated.id ? updated : s))
+      );
+      persistLocalSaves(next);
+      return next;
+    });
+    await syncRecordToCloud(updated);
+    showToast(`🔑 已更新存檔「${updated.name}」設定`);
+  };
+
+  const handleDeleteSave = async (target: SaveRecord) => {
+    setSaves((prev) => {
+      const next = prev.filter((s) => s.id !== target.id);
+      persistLocalSaves(next);
+      return next;
+    });
+    if (activeSaveId === target.id) {
+      setActiveSaveId(null);
+      setHasUnsavedChanges(true);
+    }
+    await removeRecordFromCloud(target.id);
+    showToast(`🗑️ 已刪除存檔「${target.name}」`);
+  };
+
+  const handleReturnToStart = () => {
+    if (
+      hasUnsavedChanges &&
+      !window.confirm('目前有未儲存的變更，確定要返回存檔選擇畫面嗎？')
+    ) {
+      return;
+    }
+    setIsSystemStarted(false);
+  };
+
+  if (!isSystemStarted || !sysConfig) {
+    return (
+      <SetupWizard
+        onComplete={handleWizardComplete}
+        saves={saves}
+        onLoadSave={handleLoadSave}
+        onDeleteSave={handleDeleteSave}
+      />
+    );
   }
+
+  const activeSave = saves.find((s) => s.id === activeSaveId) || null;
 
   return (
     <div className="h-screen bg-slate-50 font-sans text-slate-900 flex overflow-hidden">
@@ -1392,29 +1801,111 @@ const AppContent = () => {
           <button onClick={() => setActiveTab('venue')} className={`w-full flex items-center gap-3 px-6 py-3 hover:bg-slate-50 text-slate-600 ${activeTab==='venue'?'bg-indigo-50 text-indigo-600 border-r-4 border-indigo-600':''}`}><MapPin size={18} /><span className="text-sm font-bold">地點分配</span></button>
           <button onClick={() => setActiveTab('ai-design')} className={`w-full flex items-center gap-3 px-6 py-3 hover:bg-slate-50 text-slate-600 ${activeTab==='ai-design'?'bg-indigo-50 text-indigo-600 border-r-4 border-indigo-600':''}`}><Cpu size={18} /><span className="text-sm font-bold">AI 課程設計</span></button>
         </div>
-        <div className="p-4 border-t text-[10px] text-slate-400 text-center flex flex-col items-center gap-1">
-          <span>V6.6 Final</span>
-          <span className={`flex items-center gap-1 ${user ? 'text-green-500' : 'text-slate-300'}`}><Cloud size={10} /> {user ? 'Online' : 'Offline'}</span>
+        <div className="p-3 border-t space-y-2">
+          <button
+            onClick={handleReturnToStart}
+            className="w-full py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <ArrowLeft size={14} /> 切換存檔 / 主頁
+          </button>
+          <div className="text-[10px] text-slate-400 text-center flex flex-col items-center gap-0.5">
+            <span>V6.6 Final</span>
+            <span className={`flex items-center gap-1 ${user ? 'text-green-500' : 'text-slate-300'}`}><Cloud size={10} /> {user ? 'Online' : 'Offline'}</span>
+          </div>
         </div>
       </nav>
       <div className="flex-1 flex flex-col min-w-0 h-full relative">
-        <header className="bg-white h-16 border-b px-4 flex items-center justify-between shadow-sm z-20 flex-shrink-0">
-           <div className="flex items-center gap-4">
+        <header className="bg-white h-16 border-b px-4 flex items-center justify-between shadow-sm z-20 flex-shrink-0 gap-3">
+           <div className="flex items-center gap-3 min-w-0">
             <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="p-2 hover:bg-slate-100 rounded-lg text-slate-600"><Menu size={20} /></button>
             <h1 className="text-lg font-bold text-slate-800 truncate">{activeTab === 'dashboard' ? '總覽儀表板' : activeTab === 'staff' ? '智能人手編配系統' : activeTab === 'venue' ? '地點分配' : 'AI 課程設計'}</h1>
+            <div className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${activeSave ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
+              <Lock size={12} />
+              <span className="max-w-[160px] truncate">{activeSave ? activeSave.name : '未存檔設定'}</span>
+              {hasUnsavedChanges && (
+                <span className="w-2 h-2 rounded-full bg-amber-500" title="有未儲存變更" />
+              )}
+            </div>
            </div>
-           <div className="flex items-center gap-3">
-             <div className="bg-slate-100 p-1 rounded-lg flex items-center"><span className="text-xs font-bold text-slate-400 px-2 uppercase">Global Day:</span><select value={activeDay} onChange={(e) => setActiveDay(e.target.value)} className="bg-transparent text-sm font-bold text-indigo-700 outline-none">{Array.from({length: sysConfig.daysCount}, (_, i) => `Day ${i+1}`).map((d: any) => <option key={d} value={d}>{d}</option>)}</select></div>
+           <div className="flex items-center gap-2 flex-shrink-0">
+             <button
+               onClick={handleQuickSave}
+               className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors ${
+                 hasUnsavedChanges || !activeSave
+                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                   : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200'
+               }`}
+             >
+               {hasUnsavedChanges || !activeSave ? <Save size={14} /> : <Check size={14} />}
+               <span>{activeSave ? (hasUnsavedChanges ? '儲存變更' : '已儲存') : '儲存存檔'}</span>
+             </button>
+             <button
+               onClick={() => setShowSaveManager(true)}
+               className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold flex items-center gap-1.5"
+             >
+               <FolderOpen size={14} />
+               <span>存檔管理</span>
+             </button>
+             <div className="bg-slate-100 p-1 rounded-lg flex items-center"><span className="text-xs font-bold text-slate-400 px-2 uppercase hidden md:inline">Global Day:</span><select value={activeDay} onChange={(e) => setActiveDay(e.target.value)} className="bg-transparent text-sm font-bold text-indigo-700 outline-none">{Array.from({length: sysConfig.daysCount}, (_, i) => `Day ${i+1}`).map((d: any) => <option key={d} value={d}>{d}</option>)}</select></div>
              <div className="w-8 h-8 bg-indigo-900 rounded-full flex items-center justify-center text-white text-xs font-bold">陳</div>
            </div>
         </header>
         <div className="flex-1 overflow-hidden relative bg-slate-50">
           {activeTab === 'dashboard' && <DashboardView config={sysConfig} />}
-          {activeTab === 'staff' && <StaffingSystem config={sysConfig} activeDay={activeDay} setActiveDay={setActiveDay} user={user} />}
-          {activeTab === 'venue' && <VenueAllocationSystem config={sysConfig} activeDay={activeDay} />}
+          {activeTab === 'staff' && (
+            <StaffingSystem
+              config={sysConfig}
+              activeDay={activeDay}
+              setActiveDay={setActiveDay}
+              staffingState={staffingState}
+              setStaffingState={setStaffingState}
+              saveLoadToken={saveLoadToken}
+              onQuickSave={handleQuickSave}
+              onOpenSaveManager={() => setShowSaveManager(true)}
+            />
+          )}
+          {activeTab === 'venue' && (
+            <VenueAllocationSystem
+              config={sysConfig}
+              activeDay={activeDay}
+              schedule={venueSchedule}
+              setSchedule={setVenueSchedule}
+            />
+          )}
           {activeTab === 'ai-design' && <AiDesignView />}
         </div>
       </div>
+
+      {showSaveManager && (
+        <SaveManagerModal
+          saves={saves}
+          activeSaveId={activeSaveId}
+          onSaveToActive={handleQuickSave}
+          onCreateSave={handleCreateSave}
+          onLoadSave={handleLoadSave}
+          onOverwriteSave={handleOverwriteSave}
+          onEditSaveMeta={handleEditSaveMeta}
+          onDeleteSave={handleDeleteSave}
+          onClose={() => setShowSaveManager(false)}
+        />
+      )}
+
+      {showCreateSaveModal && (
+        <SaveFormModal
+          mode="create"
+          onSubmit={(name, pin) => {
+            handleCreateSave(name, pin);
+            setShowCreateSaveModal(false);
+          }}
+          onClose={() => setShowCreateSaveModal(false)}
+        />
+      )}
+
+      {toastMessage && (
+        <div className="fixed bottom-5 right-5 z-[80] bg-slate-900 text-white px-4 py-3 rounded-xl shadow-2xl text-xs font-bold flex items-center gap-2 animate-fadeIn">
+          <span>{toastMessage}</span>
+        </div>
+      )}
     </div>
   );
 }
