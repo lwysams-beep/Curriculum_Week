@@ -1152,7 +1152,10 @@ const StaffingSystem = ({
       });
     });
 
+    const excludedSet = new Set(excludedTeachers);
+
     const isTeacherAvailable = (tName: string, slot: any) => {
+      if (excludedSet.has(tName)) return false;
       if (slot.teachers.includes(tName)) return false;
       const isBusy = dayAssignments.some(
         (s: any) =>
