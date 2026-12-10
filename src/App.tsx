@@ -70,6 +70,10 @@ import {
   StaffingState,
   SavePayload,
   SaveRecord,
+  STAFFING_LEVELS as MANAGER_STAFFING_LEVELS,
+  getEffectiveGradeClasses,
+  getClassesForConfig,
+  getAllConfiguredClasses,
   createDefaultStaffingState,
   createSaveRecord,
   updateSaveRecord,
@@ -87,6 +91,7 @@ import {
   SaveFormModal,
   SaveManagerModal,
 } from './components/SaveModals';
+import { ClassSettingsModal } from './components/ClassSettingsModal';
 
 // ==========================================
 // SECTION 0: SAFETY & CONFIG
@@ -208,10 +213,7 @@ const FIVE_C_PLUS = [
 ];
 
 const AGILE_SKILLS = ["AI數位", "適應性", "好奇心", "解難", "韌性", "領導力"];
-const STAFFING_LEVELS = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6'];
-const CLASS_SUFFIXES = ['A', 'B', 'C', 'D', 'E'];
-const ALL_CLASSES = STAFFING_LEVELS.flatMap(lvl => CLASS_SUFFIXES.map(s => `${lvl.replace('P','')}${s}`))
-  .filter(cls => cls !== '1E' && cls !== '3E');
+const STAFFING_LEVELS = [...MANAGER_STAFFING_LEVELS];
 
 // ==========================================
 // SECTION 2: COMPONENTS
@@ -365,7 +367,7 @@ const SetupWizard = ({
               </div>
             </div>
 
-            <button onClick={() => onComplete({ selectedGrades, daysCount, periodsCount, startDate })} disabled={selectedGrades.length === 0} className={`w-full mt-6 py-3.5 rounded-xl font-bold text-base flex items-center justify-center gap-2 transition-all ${selectedGrades.length > 0 ? 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-lg hover:shadow-xl' : 'bg-slate-200 text-slate-400 cursor-not-allowed'}`}>
+            <button onClick={() => onComplete({ selectedGrades, daysCount, periodsCount, startDate, gradeClasses: getEffectiveGradeClasses() })} disabled={selectedGrades.length === 0} className={`w-full mt-6 py-3.5 rounded-xl font-bold text-base flex items-center justify-center gap-2 transition-all ${selectedGrades.length > 0 ? 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-lg hover:shadow-xl' : 'bg-slate-200 text-slate-400 cursor-not-allowed'}`}>
               建立並啟動指揮中心 <ArrowRight size={18} />
             </button>
           </div>
@@ -529,9 +531,7 @@ const VenueAllocationSystem = ({
     document.body.removeChild(link);
   };
 
-  const availableClasses = ALL_CLASSES
-    .filter(c => config.selectedGrades.includes('P'+c.charAt(0)))
-    .filter(c => activeGradeFilter === 'ALL' || c.startsWith(activeGradeFilter.replace('P','')));
+  const availableClasses = getClassesForConfig(config, activeGradeFilter);
 
   return (
     <div className="flex h-full bg-slate-50 flex-col">
@@ -626,6 +626,7 @@ const StaffingSystem = ({
   saveLoadToken,
   onQuickSave,
   onOpenSaveManager,
+  onOpenClassSettings,
 }: {
   config: SysConfig;
   activeDay: string;
@@ -635,6 +636,7 @@ const StaffingSystem = ({
   saveLoadToken: number;
   onQuickSave: () => void;
   onOpenSaveManager: () => void;
+  onOpenClassSettings: () => void;
 }) => {
   const [showConfig, setShowConfig] = useState(true);
   const [showStatsModal, setShowStatsModal] = useState(false);
@@ -824,7 +826,7 @@ const StaffingSystem = ({
       const headers = ['Class', 'Period', 'Teachers', 'Target'];
       const rows = [headers];
       
-      const filteredClasses = ALL_CLASSES.filter(c => config.selectedGrades.includes('P'+c.charAt(0)));
+      const filteredClasses = getClassesForConfig(config);
       
       filteredClasses.forEach(cls => {
           for(let p=1; p<=config.periodsCount; p++) {
@@ -870,7 +872,7 @@ const StaffingSystem = ({
       const newExclusions: string[] = [];
       const newReasons: any = {};
 
-      ALL_CLASSES.forEach(c => newClassInfo[c] = { head: '-', subjects: [] });
+      getAllConfiguredClasses(config).forEach(c => newClassInfo[c] = { head: '-', subjects: [] });
 
       // Format: 職位,姓名,簡稱,特別活動,班主任,任教班別及科目
       for (let i = 1; i < lines.length; i++) {
@@ -897,7 +899,8 @@ const StaffingSystem = ({
 
         // 處理班主任
         if (classHead && classHead !== '') {
-            if(newClassInfo[classHead]) newClassInfo[classHead].head = name;
+            if(!newClassInfo[classHead]) newClassInfo[classHead] = { head: '-', subjects: [] };
+            newClassInfo[classHead].head = name;
         }
 
         // 處理科目 (例如: "6D 數學; 3D 藝創; 6D 佛學")
@@ -908,7 +911,8 @@ const StaffingSystem = ({
                 if (parts.length >= 1) {
                     const cls = parts[0].trim();
                     const subj = parts.slice(1).join(' ').trim() || '班主任';
-                    if (newClassInfo[cls]) {
+                    if (cls) {
+                        if (!newClassInfo[cls]) newClassInfo[cls] = { head: '-', subjects: [] };
                         newClassInfo[cls].subjects.push({ subject: subj, teacher: name });
                     }
                 }
@@ -966,7 +970,7 @@ const StaffingSystem = ({
       const next = { ...prev };
       if (!next[activeDay]) {
         next[activeDay] = [];
-        ALL_CLASSES.filter(c => config.selectedGrades.includes('P'+c.charAt(0))).forEach(cls => {
+        getClassesForConfig(config).forEach(cls => {
           for (let p = 1; p <= config.periodsCount; p++) {
             next[activeDay].push({ classId: cls, period: p, teachers: [], capacity: defaultCapacity });
           }
@@ -1241,7 +1245,7 @@ const StaffingSystem = ({
     })).sort((a, b) => (b.isRelevant ? 1 : 0) - (a.isRelevant ? 1 : 0)); // Sort relevant first
   }, [schedule, activeDay, activePoolPeriod, teacherList, excludedTeachers, isDataLoaded, selectedClassInfo]);
 
-  const filteredClasses = ALL_CLASSES.filter(c => config.selectedGrades.includes('P'+c.charAt(0)));
+  const filteredClasses = getClassesForConfig(config);
 
   return (
     <div className="h-full flex flex-col bg-slate-50 relative">
@@ -1256,6 +1260,7 @@ const StaffingSystem = ({
            </div>
         </div>
         <div className="flex gap-2">
+           <button onClick={onOpenClassSettings} className="flex items-center gap-1 px-3 py-1.5 bg-white border border-indigo-300 text-indigo-700 rounded text-xs font-bold hover:bg-indigo-50 shadow-sm"><Layers size={14}/> 設定班別</button>
            <button onClick={() => setShowStatsModal(true)} className="flex items-center gap-1 px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded text-xs font-bold hover:bg-slate-50"><BarChart size={14}/> 統計</button>
            <button onClick={handleAutoAssign} className={`flex items-center gap-1 px-3 py-1.5 bg-indigo-600 text-white rounded text-xs font-bold hover:bg-indigo-700 shadow-sm`}><Calculator size={14}/> 智能編配</button>
            
@@ -1556,6 +1561,7 @@ const AppContent = () => {
   const [saveLoadToken, setSaveLoadToken] = useState(0);
   const [showSaveManager, setShowSaveManager] = useState(false);
   const [showCreateSaveModal, setShowCreateSaveModal] = useState(false);
+  const [showClassSettingsModal, setShowClassSettingsModal] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const user = useAuth();
@@ -1775,6 +1781,101 @@ const AppContent = () => {
     setIsSystemStarted(false);
   };
 
+  const handleApplyClassSettings = ({
+    selectedGrades,
+    gradeClasses,
+    renameMap,
+  }: {
+    selectedGrades: string[];
+    gradeClasses: Record<string, string[]>;
+    renameMap: Record<string, string>;
+  }) => {
+    if (!sysConfig) return;
+    const nextConfig: SysConfig = {
+      ...sysConfig,
+      selectedGrades,
+      gradeClasses,
+    };
+    const nextActiveClasses = getClassesForConfig(nextConfig);
+    const activeSet = new Set(nextActiveClasses);
+
+    setSysConfig(nextConfig);
+
+    setStaffingState((prev) => {
+      const nextSchedule: Record<string, any[]> = {};
+      Object.keys(prev.schedule).forEach((dayKey) => {
+        const oldSlots = prev.schedule[dayKey] || [];
+        const slotMap = new Map<string, any>();
+        oldSlots.forEach((slot: any) => {
+          const mappedClassId = renameMap[slot.classId] || slot.classId;
+          if (activeSet.has(mappedClassId)) {
+            slotMap.set(`${mappedClassId}__${slot.period}`, {
+              ...slot,
+              classId: mappedClassId,
+            });
+          }
+        });
+        const rebuilt: any[] = [];
+        nextActiveClasses.forEach((cls) => {
+          for (let p = 1; p <= nextConfig.periodsCount; p++) {
+            const existing = slotMap.get(`${cls}__${p}`);
+            rebuilt.push(
+              existing || {
+                classId: cls,
+                period: p,
+                teachers: [],
+                capacity: prev.defaultCapacity,
+              }
+            );
+          }
+        });
+        nextSchedule[dayKey] = rebuilt;
+      });
+
+      const nextClassTeacherInfo: Record<string, any> = {
+        ...prev.classTeacherInfo,
+      };
+      Object.entries(renameMap).forEach(([oldName, newName]) => {
+        if (prev.classTeacherInfo[oldName]) {
+          nextClassTeacherInfo[newName] = prev.classTeacherInfo[oldName];
+        }
+      });
+      nextActiveClasses.forEach((cls) => {
+        if (!nextClassTeacherInfo[cls]) {
+          nextClassTeacherInfo[cls] = { head: '-', subjects: [] };
+        }
+      });
+
+      return {
+        ...prev,
+        schedule: nextSchedule,
+        classTeacherInfo: nextClassTeacherInfo,
+      };
+    });
+
+    setVenueSchedule((prev: Record<string, any>) => {
+      const nextVenue: Record<string, any> = {};
+      Object.keys(prev).forEach((dayKey) => {
+        nextVenue[dayKey] = {};
+        Object.keys(prev[dayKey] || {}).forEach((venue) => {
+          nextVenue[dayKey][venue] = {};
+          Object.keys(prev[dayKey][venue] || {}).forEach((periodKey) => {
+            const arr: string[] = prev[dayKey][venue][periodKey] || [];
+            const mapped = arr
+              .map((cls) => renameMap[cls] || cls)
+              .filter((cls) => activeSet.has(cls));
+            nextVenue[dayKey][venue][periodKey] = Array.from(new Set(mapped));
+          });
+        });
+      });
+      return nextVenue;
+    });
+
+    setSaveLoadToken((t) => t + 1);
+    setShowClassSettingsModal(false);
+    showToast('✅ 班別設定已更新（記得點擊「儲存變更」保存至存檔）');
+  };
+
   if (!isSystemStarted || !sysConfig) {
     return (
       <SetupWizard
@@ -1862,6 +1963,7 @@ const AppContent = () => {
               saveLoadToken={saveLoadToken}
               onQuickSave={handleQuickSave}
               onOpenSaveManager={() => setShowSaveManager(true)}
+              onOpenClassSettings={() => setShowClassSettingsModal(true)}
             />
           )}
           {activeTab === 'venue' && (
@@ -1898,6 +2000,14 @@ const AppContent = () => {
             setShowCreateSaveModal(false);
           }}
           onClose={() => setShowCreateSaveModal(false)}
+        />
+      )}
+
+      {showClassSettingsModal && (
+        <ClassSettingsModal
+          config={sysConfig}
+          onApply={handleApplyClassSettings}
+          onClose={() => setShowClassSettingsModal(false)}
         />
       )}
 

@@ -1,8 +1,45 @@
+export const STAFFING_LEVELS = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6'] as const;
+
+export const DEFAULT_GRADE_CLASSES: Record<string, string[]> = {
+  P1: ['1A', '1B', '1C', '1D'],
+  P2: ['2A', '2B', '2C', '2D', '2E'],
+  P3: ['3A', '3B', '3C', '3D'],
+  P4: ['4A', '4B', '4C', '4D', '4E'],
+  P5: ['5A', '5B', '5C', '5D', '5E'],
+  P6: ['6A', '6B', '6C', '6D', '6E'],
+};
+
 export interface SysConfig {
   selectedGrades: string[];
   daysCount: number;
   periodsCount: number;
   startDate: string;
+  gradeClasses?: Record<string, string[]>;
+}
+
+export function getEffectiveGradeClasses(config?: Pick<SysConfig, 'gradeClasses'> | null): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  STAFFING_LEVELS.forEach((lvl) => {
+    const custom = config?.gradeClasses?.[lvl];
+    result[lvl] = Array.isArray(custom) ? [...custom] : [...DEFAULT_GRADE_CLASSES[lvl]];
+  });
+  return result;
+}
+
+export function getClassesForConfig(config: SysConfig, gradeFilter = 'ALL'): string[] {
+  const gradeClasses = getEffectiveGradeClasses(config);
+  if (gradeFilter !== 'ALL') {
+    if (!config.selectedGrades.includes(gradeFilter)) return [];
+    return gradeClasses[gradeFilter] || [];
+  }
+  return STAFFING_LEVELS.filter((lvl) => config.selectedGrades.includes(lvl)).flatMap(
+    (lvl) => gradeClasses[lvl] || []
+  );
+}
+
+export function getAllConfiguredClasses(config: SysConfig): string[] {
+  const gradeClasses = getEffectiveGradeClasses(config);
+  return STAFFING_LEVELS.flatMap((lvl) => gradeClasses[lvl] || []);
 }
 
 export interface SubjectTeacher {
