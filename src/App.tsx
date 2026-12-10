@@ -1062,12 +1062,14 @@ const StaffingSystem = ({
     jobLimitScope: chosenScope,
     assignOrder: chosenOrder,
     allowForceFill,
+    dailyCap,
   }: {
     assignMode: 'AVERAGE' | 'JOB_BASED';
     jobTargets: Record<string, number>;
     jobLimitScope: 'GLOBAL' | 'DAILY';
     assignOrder: AssignStepId[];
     allowForceFill: boolean;
+    dailyCap: number;
   }) => {
     saveHistory();
 
@@ -1079,7 +1081,7 @@ const StaffingSystem = ({
       assignOrder: chosenOrder,
     }));
 
-    const { availableTeachers, totalGlobalCapacity } = smartAssignMetrics;
+    const { availableTeachers, totalDailyCapacity, totalGlobalCapacity } = smartAssignMetrics;
     const totalTeachers = availableTeachers.length;
     const globalBaselineLoad = Math.ceil(totalGlobalCapacity / (totalTeachers || 1));
 
@@ -1103,7 +1105,24 @@ const StaffingSystem = ({
       0,
       totalGlobalCapacity - vpCount * vpGlobalCap - dirCount * dirGlobalCap
     );
-    const regularGlobalBaseline = Math.ceil(remainingGlobalCap / regularCount);
+    const regularGlobalBaseline = Math.max(1, Math.ceil(remainingGlobalCap / regularCount));
+
+    const vpDailyEst =
+      chosenScope === 'DAILY'
+        ? chosenTargets['副校長'] ?? 0
+        : Math.ceil((chosenTargets['副校長'] ?? 0) / Math.max(1, config.daysCount));
+    const dirDailyEst =
+      chosenScope === 'DAILY'
+        ? chosenTargets['主任'] ?? 0
+        : Math.ceil((chosenTargets['主任'] ?? 0) / Math.max(1, config.daysCount));
+    const remainingDailyCap = Math.max(
+      0,
+      totalDailyCapacity - vpCount * vpDailyEst - dirCount * dirDailyEst
+    );
+    const regularDailyBaseline = Math.max(
+      dailyCap,
+      Math.ceil(remainingDailyCap / regularCount)
+    );
 
     const newSchedule = { ...schedule };
     const dayAssignments = JSON.parse(JSON.stringify(newSchedule[activeDay] || []));
@@ -1146,22 +1165,28 @@ const StaffingSystem = ({
 
     const canAssignUnderLimit = (tName: string) => {
       if (chosenMode === 'AVERAGE') {
-        return (globalLoad[tName] || 0) < globalBaselineLoad;
+        return (
+          (dayLoad[tName] || 0) < dailyCap &&
+          (globalLoad[tName] || 0) < globalBaselineLoad
+        );
       }
       const job = teacherDetails[tName]?.job || '';
       if (job.includes('副校')) {
         const limit = chosenTargets['副校長'] ?? 0;
         return chosenScope === 'GLOBAL'
-          ? (globalLoad[tName] || 0) < limit
+          ? (globalLoad[tName] || 0) < limit && (dayLoad[tName] || 0) < dailyCap
           : (dayLoad[tName] || 0) < limit;
       }
       if (job.includes('主任')) {
         const limit = chosenTargets['主任'] ?? 0;
         return chosenScope === 'GLOBAL'
-          ? (globalLoad[tName] || 0) < limit
+          ? (globalLoad[tName] || 0) < limit && (dayLoad[tName] || 0) < dailyCap
           : (dayLoad[tName] || 0) < limit;
       }
-      return (globalLoad[tName] || 0) < regularGlobalBaseline;
+      return (
+        (dayLoad[tName] || 0) < regularDailyBaseline &&
+        (globalLoad[tName] || 0) < regularGlobalBaseline
+      );
     };
 
     const assignTeacher = (t: string, slot: any) => {

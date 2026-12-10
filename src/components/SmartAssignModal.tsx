@@ -51,6 +51,7 @@ interface SmartAssignModalProps {
     jobLimitScope: 'GLOBAL' | 'DAILY';
     assignOrder: AssignStepId[];
     allowForceFill: boolean;
+    dailyCap: number;
   }) => void;
   onClose: () => void;
 }
@@ -96,6 +97,8 @@ export const SmartAssignModal: React.FC<SmartAssignModalProps> = ({
     teacherCount > 0 ? (totalGlobalCapacity / teacherCount).toFixed(1) : '0.0';
   const globalTarget =
     teacherCount > 0 ? Math.ceil(totalGlobalCapacity / teacherCount) : 0;
+
+  const [dailyCap, setDailyCap] = useState<number>(Math.max(1, dailyTarget));
 
   // Estimate remaining regular teacher average when JOB_BASED is selected
   let vpCount = 0;
@@ -189,8 +192,28 @@ export const SmartAssignModal: React.FC<SmartAssignModalProps> = ({
             </div>
           </div>
 
-          {/* 2. Mode & Job Targets */}
+          {/* 2. Mode, Daily Cap & Job Targets */}
           <div className="border border-slate-200 rounded-xl p-4 space-y-3 bg-slate-50/50">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+              <div>
+                <div className="text-xs font-black text-slate-700">單日每人上限（防單日過勞）</div>
+                <div className="text-[10px] text-slate-400">預設為全日平均進位（{dailyTarget} 節），可手動微調</div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min={1}
+                  max={12}
+                  value={dailyCap}
+                  onChange={(e) =>
+                    setDailyCap(Math.max(1, parseInt(e.target.value || '1', 10)))
+                  }
+                  className="w-14 text-center border border-slate-300 rounded-lg py-1 text-xs font-black text-indigo-700 bg-white"
+                />
+                <span className="text-xs font-bold text-slate-500">節/日</span>
+              </div>
+            </div>
+
             <div className="flex items-center justify-between">
               <span className="text-xs font-black text-slate-700">編配模式</span>
               <div className="flex gap-1.5">
@@ -405,6 +428,7 @@ export const SmartAssignModal: React.FC<SmartAssignModalProps> = ({
                 jobLimitScope,
                 assignOrder: order,
                 allowForceFill,
+                dailyCap,
               })
             }
             className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm"
