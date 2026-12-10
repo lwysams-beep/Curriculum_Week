@@ -72,12 +72,26 @@ export interface StaffingState {
   jobTargets: Record<string, number>;
 }
 
+export interface ActivityCell {
+  act: string;
+  loc: string;
+  teachers: string[];
+}
+
+export interface ActivityDayData {
+  eventName: string;
+  eventDate: string;
+  recessBeforePeriods: number[];
+  cells: Record<string, ActivityCell>;
+}
+
 export interface SavePayload {
   sysConfig: SysConfig;
   activeDay: string;
   activeTab: string;
   staffing: StaffingState;
   venueSchedule: Record<string, any>;
+  activityBoard?: Record<string, ActivityDayData>;
 }
 
 export interface SaveMetadataSummary {

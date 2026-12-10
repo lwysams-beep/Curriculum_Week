@@ -44,7 +44,8 @@ import {
   KeyRound,
   Plus,
   ArrowLeft,
-  Check
+  Check,
+  Grid
 } from 'lucide-react';
 import { 
   BarChart as RechartBar, 
@@ -68,6 +69,7 @@ import { getFirestore, doc, setDoc, onSnapshot, getDoc, collection, deleteDoc } 
 import {
   SysConfig,
   StaffingState,
+  ActivityDayData,
   SavePayload,
   SaveRecord,
   STAFFING_LEVELS as MANAGER_STAFFING_LEVELS,
@@ -92,6 +94,7 @@ import {
   SaveManagerModal,
 } from './components/SaveModals';
 import { ClassSettingsModal } from './components/ClassSettingsModal';
+import { ActivityDaySystem } from './components/ActivityDaySystem';
 
 // ==========================================
 // SECTION 0: SAFETY & CONFIG
@@ -1554,6 +1557,7 @@ const AppContent = () => {
   const [activeDay, setActiveDay] = useState('Day 1');
   const [staffingState, setStaffingStateRaw] = useState<StaffingState>(() => createDefaultStaffingState());
   const [venueSchedule, setVenueScheduleRaw] = useState<Record<string, any>>({});
+  const [activityBoard, setActivityBoardRaw] = useState<Record<string, ActivityDayData>>({});
 
   const [saves, setSaves] = useState<SaveRecord[]>(() => loadLocalSaves());
   const [activeSaveId, setActiveSaveId] = useState<string | null>(null);
@@ -1631,6 +1635,21 @@ const AppContent = () => {
     });
   };
 
+  const setActivityBoard = (
+    updater:
+      | Record<string, ActivityDayData>
+      | ((prev: Record<string, ActivityDayData>) => Record<string, ActivityDayData>),
+    markDirty = true
+  ) => {
+    setActivityBoardRaw((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      if (next !== prev && markDirty) {
+        setHasUnsavedChanges(true);
+      }
+      return next;
+    });
+  };
+
   const syncRecordToCloud = async (record: SaveRecord) => {
     if (!isFirebaseReady || !db) return false;
     try {
@@ -1659,6 +1678,7 @@ const AppContent = () => {
     activeTab,
     staffing: staffingState,
     venueSchedule,
+    activityBoard,
   });
 
   const handleWizardComplete = (config: SysConfig) => {
@@ -1667,6 +1687,7 @@ const AppContent = () => {
     setActiveTab('dashboard');
     setStaffingStateRaw(createDefaultStaffingState());
     setVenueScheduleRaw({});
+    setActivityBoardRaw({});
     setActiveSaveId(null);
     setHasUnsavedChanges(false);
     setSaveLoadToken((t) => t + 1);
@@ -1683,6 +1704,7 @@ const AppContent = () => {
       ...(payload.staffing || {}),
     });
     setVenueScheduleRaw(payload.venueSchedule || {});
+    setActivityBoardRaw(payload.activityBoard || {});
     setActiveSaveId(save.id);
     setHasUnsavedChanges(false);
     setSaveLoadToken((t) => t + 1);
@@ -1871,6 +1893,28 @@ const AppContent = () => {
       return nextVenue;
     });
 
+    setActivityBoard((prev) => {
+      const nextBoard: Record<string, ActivityDayData> = {};
+      Object.entries(prev).forEach(([dayKey, dayObj]) => {
+        const nextCells: Record<string, any> = {};
+        Object.entries(dayObj.cells || {}).forEach(([cellKey, cellVal]) => {
+          const splitIdx = cellKey.lastIndexOf('_');
+          if (splitIdx === -1) return;
+          const oldCls = cellKey.slice(0, splitIdx);
+          const periodPart = cellKey.slice(splitIdx + 1);
+          const mappedCls = renameMap[oldCls] || oldCls;
+          if (activeSet.has(mappedCls)) {
+            nextCells[`${mappedCls}_${periodPart}`] = cellVal;
+          }
+        });
+        nextBoard[dayKey] = {
+          ...dayObj,
+          cells: nextCells,
+        };
+      });
+      return nextBoard;
+    });
+
     setSaveLoadToken((t) => t + 1);
     setShowClassSettingsModal(false);
     showToast('✅ 班別設定已更新（記得點擊「儲存變更」保存至存檔）');
@@ -1890,8 +1934,8 @@ const AppContent = () => {
   const activeSave = saves.find((s) => s.id === activeSaveId) || null;
 
   return (
-    <div className="h-screen bg-slate-50 font-sans text-slate-900 flex overflow-hidden">
-      <nav className={`${isSidebarOpen ? 'w-56' : 'w-0'} bg-white border-r flex-shrink-0 transition-all duration-300 ease-in-out overflow-hidden flex flex-col relative z-30`}>
+    <div className="h-screen bg-slate-50 font-sans text-slate-900 flex overflow-hidden print:h-auto print:overflow-visible print:bg-white">
+      <nav className={`${isSidebarOpen ? 'w-56' : 'w-0'} bg-white border-r flex-shrink-0 transition-all duration-300 ease-in-out overflow-hidden flex flex-col relative z-30 print:hidden`}>
         <div className="p-4 border-b flex items-center gap-2 bg-indigo-900 text-white h-16">
           <Brain className="flex-shrink-0" />
           <span className="font-bold truncate">課程指揮中心</span>
@@ -1900,6 +1944,7 @@ const AppContent = () => {
           <button onClick={() => setActiveTab('dashboard')} className={`w-full flex items-center gap-3 px-6 py-3 hover:bg-slate-50 text-slate-600 ${activeTab==='dashboard'?'bg-indigo-50 text-indigo-600 border-r-4 border-indigo-600':''}`}><Layout size={18} /><span className="text-sm font-bold">總覽儀表板</span></button>
           <button onClick={() => setActiveTab('staff')} className={`w-full flex items-center gap-3 px-6 py-3 hover:bg-slate-50 text-slate-600 ${activeTab==='staff'?'bg-indigo-50 text-indigo-600 border-r-4 border-indigo-600':''}`}><Users size={18} /><span className="text-sm font-bold">人手分配</span></button>
           <button onClick={() => setActiveTab('venue')} className={`w-full flex items-center gap-3 px-6 py-3 hover:bg-slate-50 text-slate-600 ${activeTab==='venue'?'bg-indigo-50 text-indigo-600 border-r-4 border-indigo-600':''}`}><MapPin size={18} /><span className="text-sm font-bold">地點分配</span></button>
+          <button onClick={() => setActiveTab('activity-board')} className={`w-full flex items-center gap-3 px-6 py-3 hover:bg-slate-50 text-slate-600 ${activeTab==='activity-board'?'bg-indigo-50 text-indigo-600 border-r-4 border-indigo-600':''}`}><Grid size={18} /><span className="text-sm font-bold">活動日編排系統</span></button>
           <button onClick={() => setActiveTab('ai-design')} className={`w-full flex items-center gap-3 px-6 py-3 hover:bg-slate-50 text-slate-600 ${activeTab==='ai-design'?'bg-indigo-50 text-indigo-600 border-r-4 border-indigo-600':''}`}><Cpu size={18} /><span className="text-sm font-bold">AI 課程設計</span></button>
         </div>
         <div className="p-3 border-t space-y-2">
@@ -1915,11 +1960,11 @@ const AppContent = () => {
           </div>
         </div>
       </nav>
-      <div className="flex-1 flex flex-col min-w-0 h-full relative">
-        <header className="bg-white h-16 border-b px-4 flex items-center justify-between shadow-sm z-20 flex-shrink-0 gap-3">
+      <div className="flex-1 flex flex-col min-w-0 h-full relative print:h-auto print:overflow-visible">
+        <header className="bg-white h-16 border-b px-4 flex items-center justify-between shadow-sm z-20 flex-shrink-0 gap-3 print:hidden">
            <div className="flex items-center gap-3 min-w-0">
             <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="p-2 hover:bg-slate-100 rounded-lg text-slate-600"><Menu size={20} /></button>
-            <h1 className="text-lg font-bold text-slate-800 truncate">{activeTab === 'dashboard' ? '總覽儀表板' : activeTab === 'staff' ? '智能人手編配系統' : activeTab === 'venue' ? '地點分配' : 'AI 課程設計'}</h1>
+            <h1 className="text-lg font-bold text-slate-800 truncate">{activeTab === 'dashboard' ? '總覽儀表板' : activeTab === 'staff' ? '智能人手編配系統' : activeTab === 'venue' ? '地點分配' : activeTab === 'activity-board' ? '活動日編排系統' : 'AI 課程設計'}</h1>
             <div className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${activeSave ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
               <Lock size={12} />
               <span className="max-w-[160px] truncate">{activeSave ? activeSave.name : '未存檔設定'}</span>
@@ -1972,6 +2017,18 @@ const AppContent = () => {
               activeDay={activeDay}
               schedule={venueSchedule}
               setSchedule={setVenueSchedule}
+            />
+          )}
+          {activeTab === 'activity-board' && (
+            <ActivityDaySystem
+              config={sysConfig}
+              activeDay={activeDay}
+              setActiveDay={setActiveDay}
+              staffingState={staffingState}
+              setStaffingState={setStaffingState}
+              venueSchedule={venueSchedule}
+              activityBoard={activityBoard}
+              setActivityBoard={setActivityBoard}
             />
           )}
           {activeTab === 'ai-design' && <AiDesignView />}
