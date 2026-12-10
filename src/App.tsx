@@ -95,6 +95,7 @@ import {
 } from './components/SaveModals';
 import { ClassSettingsModal } from './components/ClassSettingsModal';
 import { ActivityDaySystem } from './components/ActivityDaySystem';
+import { SmartAssignModal, AssignStepId } from './components/SmartAssignModal';
 
 // ==========================================
 // SECTION 0: SAFETY & CONFIG
@@ -591,34 +592,6 @@ const VenueAllocationSystem = ({
   );
 };
 
-const AiDesignView = () => {
-  const [aiPrompt, setAiPrompt] = useState('');
-  const [aiResponse, setAiResponse] = useState('');
-  const [isGenerating, setIsGenerating] = useState(false);
-  const handleAiGenerate = () => {
-    if (!aiPrompt) return;
-    setIsGenerating(true);
-    setTimeout(() => {
-      setAiResponse(`【AI 建議方案】\n針對：「${aiPrompt}」\n活動：AR 綠色尋寶\n5C+：協作、慎思明辨\nAGILE：數位適應性`);
-      setIsGenerating(false);
-    }, 1000);
-  };
-  return (
-    <div className="h-full p-6 flex flex-col bg-slate-50">
-      <div className="bg-white rounded-xl shadow-sm border border-slate-200 h-full flex flex-col p-6">
-        <h2 className="text-xl font-bold flex items-center gap-2 mb-4 text-indigo-800"><Brain /> AI 課程設計顧問</h2>
-        <div className="flex-1 bg-slate-50 rounded-lg p-4 mb-4 overflow-y-auto border border-slate-100">
-          {aiResponse ? <pre className="whitespace-pre-wrap text-slate-700">{aiResponse}</pre> : <div className="text-slate-400 text-center mt-20">請輸入課程主題...</div>}
-        </div>
-        <div className="flex gap-2">
-          <input type="text" placeholder="輸入指令..." className="flex-1 border rounded-lg px-4 py-2" value={aiPrompt} onChange={(e: any) => setAiPrompt(e.target.value)} />
-          <button onClick={handleAiGenerate} disabled={isGenerating} className="bg-indigo-600 text-white px-6 py-2 rounded-lg">{isGenerating ? '...' : '生成'}</button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
 // --- Staffing System (V6.6) ---
 const StaffingSystem = ({
   config,
@@ -627,8 +600,6 @@ const StaffingSystem = ({
   staffingState,
   setStaffingState,
   saveLoadToken,
-  onQuickSave,
-  onOpenSaveManager,
   onOpenClassSettings,
 }: {
   config: SysConfig;
@@ -637,12 +608,11 @@ const StaffingSystem = ({
   staffingState: StaffingState;
   setStaffingState: (updater: (prev: StaffingState) => StaffingState, markDirty?: boolean) => void;
   saveLoadToken: number;
-  onQuickSave: () => void;
-  onOpenSaveManager: () => void;
   onOpenClassSettings: () => void;
 }) => {
   const [showConfig, setShowConfig] = useState(true);
   const [showStatsModal, setShowStatsModal] = useState(false);
+  const [showSmartAssignModal, setShowSmartAssignModal] = useState(false);
   const [draggedTeacher, setDraggedTeacher] = useState<any>(null);
   const [selectedClassInfo, setSelectedClassInfo] = useState<any>(null);
   const [csvEncoding, setCsvEncoding] = useState('Big5');
@@ -658,6 +628,8 @@ const StaffingSystem = ({
     assignMode,
     excludedTeachers,
     jobTargets,
+    jobLimitScope = 'GLOBAL',
+    assignOrder = ['class_head', 'subject_teacher', 'cross_fill'],
     autoExcludedReasons,
   } = staffingState;
 
@@ -671,17 +643,11 @@ const StaffingSystem = ({
       return { ...p, schedule: nextSchedule };
     }, markDirty);
 
-  const setAssignMode = (mode: 'AVERAGE' | 'JOB_BASED') =>
-    setStaffingState((p) => ({ ...p, assignMode: mode }));
-
   const setExcludedTeachers = (updater: string[] | ((prev: string[]) => string[])) =>
     setStaffingState((p) => ({
       ...p,
       excludedTeachers: typeof updater === 'function' ? updater(p.excludedTeachers) : updater,
     }));
-
-  const setJobTargets = (targets: Record<string, number>) =>
-    setStaffingState((p) => ({ ...p, jobTargets: targets }));
 
   const [activePoolPeriod, setActivePoolPeriod] = useState(1);
   
@@ -1058,117 +1024,225 @@ const StaffingSystem = ({
     setActiveCell({ classId: cls, period: period });
   };
 
-  const handleAutoAssign = () => {
-    if (!isDataLoaded && !window.confirm("尚未上載 CSV，將使用模擬數據。是否繼續？")) return;
-    saveHistory(); 
-
-    const availableTeachers = (isDataLoaded ? teacherList : ['T1']).filter((t: string) => !excludedTeachers.includes(t));
-    const totalTeachers = availableTeachers.length;
-
-    // V6.10: 計算「全校全期平均上限」(Global Baseline)
+  const smartAssignMetrics = useMemo(() => {
+    const avail = (isDataLoaded ? teacherList : ['T1']).filter(
+      (t: string) => !excludedTeachers.includes(t)
+    );
+    const daySlots = schedule[activeDay] || [];
+    const totalDailyCapacity = daySlots.reduce(
+      (acc: number, slot: any) => acc + slot.capacity,
+      0
+    );
+    const existingDays = Object.keys(schedule);
     let totalGlobalCapacity = 0;
-    Object.values(schedule).forEach((daySched: any) => {
-        totalGlobalCapacity += daySched.reduce((acc: any, slot: any) => acc + slot.capacity, 0);
+    existingDays.forEach((dKey) => {
+      totalGlobalCapacity += (schedule[dKey] || []).reduce(
+        (acc: number, slot: any) => acc + slot.capacity,
+        0
+      );
     });
-    const globalBaselineLoad = Math.ceil(totalGlobalCapacity / (totalTeachers || 1));
-    
-    if(!window.confirm(`智能編配 (V6.10)\n\n全校全期平均上限: ${globalBaselineLoad} 節/人\n系統將嚴格以「總時數最少」優先派更，非本科補位將以特別顏色顯示。\n是否繼續？`)) return;
-    
-    const newSchedule = { ...schedule };
-    const dayAssignments = JSON.parse(JSON.stringify(newSchedule[activeDay] || [])); 
-    
-    // 統計當前所有老師的「單日」與「全期總時數」
-    const dayLoad: any = {};
-    const globalLoad: any = {};
-    availableTeachers.forEach((t: string) => { dayLoad[t] = 0; globalLoad[t] = 0; });
+    const missingDays = Math.max(0, config.daysCount - existingDays.length);
+    totalGlobalCapacity += missingDays * totalDailyCapacity;
 
-    Object.keys(newSchedule).forEach(dKey => {
-        if (dKey === activeDay) return;
-        (newSchedule[dKey] || []).forEach((slot: any) => {
-            slot.teachers.forEach((t: string) => {
-                if (globalLoad[t] !== undefined) globalLoad[t]++;
-            });
+    return {
+      availableTeachers: avail,
+      totalDailyCapacity,
+      totalGlobalCapacity,
+    };
+  }, [isDataLoaded, teacherList, excludedTeachers, schedule, activeDay, config.daysCount]);
+
+  const handleOpenSmartAssign = () => {
+    if (!isDataLoaded && !window.confirm("尚未上載 CSV，將使用模擬數據。是否繼續？")) return;
+    setShowSmartAssignModal(true);
+  };
+
+  const executeAutoAssign = ({
+    assignMode: chosenMode,
+    jobTargets: chosenTargets,
+    jobLimitScope: chosenScope,
+    assignOrder: chosenOrder,
+    allowForceFill,
+  }: {
+    assignMode: 'AVERAGE' | 'JOB_BASED';
+    jobTargets: Record<string, number>;
+    jobLimitScope: 'GLOBAL' | 'DAILY';
+    assignOrder: AssignStepId[];
+    allowForceFill: boolean;
+  }) => {
+    saveHistory();
+
+    setStaffingState((prev) => ({
+      ...prev,
+      assignMode: chosenMode,
+      jobTargets: chosenTargets,
+      jobLimitScope: chosenScope,
+      assignOrder: chosenOrder,
+    }));
+
+    const { availableTeachers, totalGlobalCapacity } = smartAssignMetrics;
+    const totalTeachers = availableTeachers.length;
+    const globalBaselineLoad = Math.ceil(totalGlobalCapacity / (totalTeachers || 1));
+
+    let vpCount = 0;
+    let dirCount = 0;
+    availableTeachers.forEach((t: string) => {
+      const job = teacherDetails[t]?.job || '';
+      if (job.includes('副校')) vpCount++;
+      else if (job.includes('主任')) dirCount++;
+    });
+    const regularCount = Math.max(1, totalTeachers - vpCount - dirCount);
+    const vpGlobalCap =
+      chosenScope === 'GLOBAL'
+        ? chosenTargets['副校長'] ?? 0
+        : (chosenTargets['副校長'] ?? 0) * config.daysCount;
+    const dirGlobalCap =
+      chosenScope === 'GLOBAL'
+        ? chosenTargets['主任'] ?? 0
+        : (chosenTargets['主任'] ?? 0) * config.daysCount;
+    const remainingGlobalCap = Math.max(
+      0,
+      totalGlobalCapacity - vpCount * vpGlobalCap - dirCount * dirGlobalCap
+    );
+    const regularGlobalBaseline = Math.ceil(remainingGlobalCap / regularCount);
+
+    const newSchedule = { ...schedule };
+    const dayAssignments = JSON.parse(JSON.stringify(newSchedule[activeDay] || []));
+
+    const dayLoad: Record<string, number> = {};
+    const globalLoad: Record<string, number> = {};
+    availableTeachers.forEach((t: string) => {
+      dayLoad[t] = 0;
+      globalLoad[t] = 0;
+    });
+
+    Object.keys(newSchedule).forEach((dKey) => {
+      if (dKey === activeDay) return;
+      (newSchedule[dKey] || []).forEach((slot: any) => {
+        slot.teachers.forEach((t: string) => {
+          if (globalLoad[t] !== undefined) globalLoad[t]++;
         });
+      });
     });
 
     dayAssignments.forEach((slot: any) => {
-        slot.teachers.forEach((t: any) => {
-             if (dayLoad[t] !== undefined) {
-                 dayLoad[t]++;
-                 globalLoad[t]++;
-             }
-        });
+      slot.teachers.forEach((t: string) => {
+        if (dayLoad[t] !== undefined) {
+          dayLoad[t]++;
+          globalLoad[t]++;
+        }
+      });
     });
 
     const isTeacherAvailable = (tName: string, slot: any) => {
-        if (slot.teachers.includes(tName)) return false;
-        const isBusy = dayAssignments.some((s: any) => s.period === slot.period && s.classId !== slot.classId && s.teachers.includes(tName));
-        return !isBusy;
+      if (slot.teachers.includes(tName)) return false;
+      const isBusy = dayAssignments.some(
+        (s: any) =>
+          s.period === slot.period &&
+          s.classId !== slot.classId &&
+          s.teachers.includes(tName)
+      );
+      return !isBusy;
+    };
+
+    const canAssignUnderLimit = (tName: string) => {
+      if (chosenMode === 'AVERAGE') {
+        return (globalLoad[tName] || 0) < globalBaselineLoad;
+      }
+      const job = teacherDetails[tName]?.job || '';
+      if (job.includes('副校')) {
+        const limit = chosenTargets['副校長'] ?? 0;
+        return chosenScope === 'GLOBAL'
+          ? (globalLoad[tName] || 0) < limit
+          : (dayLoad[tName] || 0) < limit;
+      }
+      if (job.includes('主任')) {
+        const limit = chosenTargets['主任'] ?? 0;
+        return chosenScope === 'GLOBAL'
+          ? (globalLoad[tName] || 0) < limit
+          : (dayLoad[tName] || 0) < limit;
+      }
+      return (globalLoad[tName] || 0) < regularGlobalBaseline;
     };
 
     const assignTeacher = (t: string, slot: any) => {
-        slot.teachers.push(t);
-        dayLoad[t]++;
-        globalLoad[t]++;
+      slot.teachers.push(t);
+      dayLoad[t] = (dayLoad[t] || 0) + 1;
+      globalLoad[t] = (globalLoad[t] || 0) + 1;
     };
 
-    // 階段一：班主任優先 (但不能超過全期總上限)
-    dayAssignments.forEach((slot: any) => {
-      const needed = slot.capacity - slot.teachers.length;
-      if (needed <= 0) return;
-      const classHead = classTeacherInfo[slot.classId]?.head;
-      if (classHead && isTeacherAvailable(classHead, slot) && globalLoad[classHead] < globalBaselineLoad) {
-           assignTeacher(classHead, slot);
+    chosenOrder.forEach((step) => {
+      if (step === 'class_head') {
+        dayAssignments.forEach((slot: any) => {
+          const needed = slot.capacity - slot.teachers.length;
+          if (needed <= 0) return;
+          const classHead = classTeacherInfo[slot.classId]?.head;
+          if (
+            classHead &&
+            isTeacherAvailable(classHead, slot) &&
+            canAssignUnderLimit(classHead)
+          ) {
+            assignTeacher(classHead, slot);
+          }
+        });
+      } else if (step === 'subject_teacher') {
+        dayAssignments.forEach((slot: any) => {
+          const needed = slot.capacity - slot.teachers.length;
+          if (needed <= 0) return;
+          const subjects =
+            classTeacherInfo[slot.classId]?.subjects?.map((s: any) => s.teacher) || [];
+          const availableSubjects = subjects.filter(
+            (t: string) => isTeacherAvailable(t, slot) && canAssignUnderLimit(t)
+          );
+          availableSubjects.sort(
+            (a: string, b: string) => (globalLoad[a] || 0) - (globalLoad[b] || 0)
+          );
+          for (const t of availableSubjects) {
+            if (slot.teachers.length < slot.capacity) assignTeacher(t, slot);
+          }
+        });
+      } else if (step === 'cross_fill') {
+        dayAssignments.forEach((slot: any) => {
+          const needed = slot.capacity - slot.teachers.length;
+          if (needed <= 0) return;
+          const candidates = availableTeachers.filter(
+            (t: string) => canAssignUnderLimit(t) && isTeacherAvailable(t, slot)
+          );
+          candidates.sort((a: string, b: string) => {
+            if ((globalLoad[a] || 0) !== (globalLoad[b] || 0)) {
+              return (globalLoad[a] || 0) - (globalLoad[b] || 0);
+            }
+            return (dayLoad[a] || 0) - (dayLoad[b] || 0);
+          });
+          for (let i = 0; i < needed; i++) {
+            const t = candidates.shift();
+            if (t) assignTeacher(t, slot);
+          }
+        });
       }
     });
 
-    // 階段二：科任老師優先 (不過勞，且總時數少者優先)
-    dayAssignments.forEach((slot: any) => {
-      const needed = slot.capacity - slot.teachers.length;
-      if (needed <= 0) return;
-      const subjects = classTeacherInfo[slot.classId]?.subjects?.map((s:any) => s.teacher) || [];
-      const availableSubjects = subjects.filter((t: string) => isTeacherAvailable(t, slot) && globalLoad[t] < globalBaselineLoad);
-      availableSubjects.sort((a: string, b: string) => globalLoad[a] - globalLoad[b]);
-      for (const t of availableSubjects) {
-         if (slot.teachers.length < slot.capacity) assignTeacher(t, slot);
-      }
-    });
-
-    // 階段三：跨科輪替補位 (嚴格按總時數最少優先)
-    dayAssignments.forEach((slot: any) => {
-       const needed = slot.capacity - slot.teachers.length;
-       if (needed <= 0) return;
-       let candidates = availableTeachers.filter((t: string) => globalLoad[t] < globalBaselineLoad && isTeacherAvailable(t, slot));
-       candidates.sort((a: string, b: string) => {
-           if (globalLoad[a] !== globalLoad[b]) return globalLoad[a] - globalLoad[b];
-           return dayLoad[a] - dayLoad[b];
-       });
-       for (let i = 0; i < needed; i++) {
-           if (candidates.length > 0) {
-               const t = candidates.shift();
-               if(t) assignTeacher(t, slot);
-           }
-       }
-    });
-
-    // 階段四：終極強制補位 (無視上限，確保不開天窗，一樣找總時數最少的人)
-    dayAssignments.forEach((slot: any) => {
+    if (allowForceFill) {
+      dayAssignments.forEach((slot: any) => {
         const needed = slot.capacity - slot.teachers.length;
         if (needed <= 0) return;
-        let candidates = availableTeachers.filter((t: string) => isTeacherAvailable(t, slot));
+        const candidates = availableTeachers.filter((t: string) =>
+          isTeacherAvailable(t, slot)
+        );
         candidates.sort((a: string, b: string) => {
-           if (globalLoad[a] !== globalLoad[b]) return globalLoad[a] - globalLoad[b];
-           return dayLoad[a] - dayLoad[b];
+          if ((globalLoad[a] || 0) !== (globalLoad[b] || 0)) {
+            return (globalLoad[a] || 0) - (globalLoad[b] || 0);
+          }
+          return (dayLoad[a] || 0) - (dayLoad[b] || 0);
         });
         for (let i = 0; i < needed; i++) {
-           if (candidates.length > 0) {
-               const t = candidates.shift();
-               if(t) assignTeacher(t, slot);
-           }
+          const t = candidates.shift();
+          if (t) assignTeacher(t, slot);
         }
-    });
+      });
+    }
 
     setSchedule({ ...newSchedule, [activeDay]: dayAssignments });
+    setShowSmartAssignModal(false);
   };
 
 
@@ -1265,13 +1339,7 @@ const StaffingSystem = ({
         <div className="flex gap-2">
            <button onClick={onOpenClassSettings} className="flex items-center gap-1 px-3 py-1.5 bg-white border border-indigo-300 text-indigo-700 rounded text-xs font-bold hover:bg-indigo-50 shadow-sm"><Layers size={14}/> 設定班別</button>
            <button onClick={() => setShowStatsModal(true)} className="flex items-center gap-1 px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded text-xs font-bold hover:bg-slate-50"><BarChart size={14}/> 統計</button>
-           <button onClick={handleAutoAssign} className={`flex items-center gap-1 px-3 py-1.5 bg-indigo-600 text-white rounded text-xs font-bold hover:bg-indigo-700 shadow-sm`}><Calculator size={14}/> 智能編配</button>
-           
-           {/* Unified Save / Load */}
-           <button onClick={onQuickSave} className="flex items-center gap-1 px-3 py-1.5 bg-emerald-600 text-white rounded text-xs font-bold hover:bg-emerald-700 shadow-sm"><Save size={14}/> 儲存進度</button>
-           <button onClick={onOpenSaveManager} className="flex items-center gap-1 px-3 py-1.5 bg-cyan-600 text-white rounded text-xs font-bold hover:bg-cyan-700 shadow-sm"><FolderOpen size={14}/> 讀取 / 存檔</button>
-           
-           <button onClick={handleExportCSV} className="flex items-center gap-1 px-3 py-1.5 bg-slate-800 text-white rounded text-xs font-bold hover:bg-black"><Download size={14}/> 匯出</button>
+           <button onClick={handleOpenSmartAssign} className="flex items-center gap-1 px-3 py-1.5 bg-indigo-600 text-white rounded text-xs font-bold hover:bg-indigo-700 shadow-sm"><Calculator size={14}/> 智能編配</button>
            <button onClick={handleClearDay} className="flex items-center gap-1 px-3 py-1.5 text-red-600 hover:bg-red-50 rounded text-xs font-bold"><Trash2 size={14}/></button>
         </div>
       </div>
@@ -1304,16 +1372,13 @@ const StaffingSystem = ({
                 </div>
 
 
-                {/* 2. Teacher Pool (New Position) */}
+                {/* 2. Teacher Pool (Synced by clicking right-side grid) */}
                 <div className="border-b pb-4 mb-4">
-                  <div className="flex justify-between items-center mb-2">
-                    <label className="text-[10px] font-bold text-slate-400 block uppercase flex items-center gap-1"><Layers size={12}/> 第 {activePoolPeriod} 節教師池 ({poolTeachers.length})</label>
+                  <div className="flex justify-between items-center mb-1.5">
+                    <label className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-1"><Layers size={12}/> 第 {activePoolPeriod} 節教師池 ({poolTeachers.length})</label>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-700">第 {activePoolPeriod} 節</span>
                   </div>
-                  <div className="flex flex-wrap gap-1 mb-2">
-                    {Array.from({length: config.periodsCount}, (_, i) => i+1).map(p => (
-                      <button key={p} onClick={() => setActivePoolPeriod(p)} className={`w-6 h-6 text-[10px] rounded font-bold transition-colors ${activePoolPeriod===p?'bg-indigo-600 text-white':'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}>{p}</button>
-                    ))}
-                  </div>
+                  <p className="text-[10px] text-slate-400 mb-2">點選右方課表格子或節次標題自動切換</p>
                   <div 
                     onDragOver={(e) => e.preventDefault()} 
                     onDrop={handlePoolDrop}
@@ -1363,21 +1428,8 @@ const StaffingSystem = ({
                   )}
                 </div>
                 
-                {/* 4. Mode & Capacity */}
+                {/* 4. Default Capacity */}
                 <div className="space-y-4 border-b pb-4">
-                   <div>
-                     <label className="text-[10px] font-bold text-slate-400 mb-1 block uppercase">編配模式</label>
-                     <div className="flex gap-1">
-                       <button onClick={() => setAssignMode('AVERAGE')} className={`flex-1 py-1 text-[10px] rounded border ${assignMode==='AVERAGE'?'bg-slate-800 text-white':'bg-white text-slate-600'}`}>平均 (預設)</button>
-                       <button onClick={() => setAssignMode('JOB_BASED')} className={`flex-1 py-1 text-[10px] rounded border ${assignMode==='JOB_BASED'?'bg-indigo-600 text-white':'bg-white text-slate-600'}`}>職位權重</button>
-                     </div>
-                   </div>
-                   {assignMode === 'JOB_BASED' && (
-                     <div className="bg-slate-50 p-2 rounded border border-slate-200">
-                       <div className="flex justify-between text-[10px] mb-1"><span>副校長上限:</span><input type="number" className="w-10 text-center border rounded" value={jobTargets['副校長']||0} onChange={e=>setJobTargets({...jobTargets, '副校長': parseInt(e.target.value)})}/></div>
-                       <div className="flex justify-between text-[10px]"><span>主任上限:</span><input type="number" className="w-10 text-center border rounded" value={jobTargets['主任']||0} onChange={e=>setJobTargets({...jobTargets, '主任': parseInt(e.target.value)})}/></div>
-                     </div>
-                   )}
                    <div>
                      <label className="text-[10px] font-bold text-slate-400 mb-1 block uppercase">預設人手 (即時)</label>
                      <div className="flex items-center gap-2">
@@ -1545,6 +1597,23 @@ const StaffingSystem = ({
           </div>
         </div>
       )}
+
+      {showSmartAssignModal && (
+        <SmartAssignModal
+          activeDay={activeDay}
+          daysCount={config.daysCount}
+          availableTeachers={smartAssignMetrics.availableTeachers}
+          teacherDetails={teacherDetails}
+          totalDailyCapacity={smartAssignMetrics.totalDailyCapacity}
+          totalGlobalCapacity={smartAssignMetrics.totalGlobalCapacity}
+          initialAssignMode={assignMode}
+          initialJobTargets={jobTargets}
+          initialJobLimitScope={jobLimitScope}
+          initialOrder={assignOrder}
+          onConfirm={executeAutoAssign}
+          onClose={() => setShowSmartAssignModal(false)}
+        />
+      )}
     </div>
   );
 };
@@ -1698,7 +1767,7 @@ const AppContent = () => {
     const payload = JSON.parse(JSON.stringify(save.data)) as SavePayload;
     setSysConfig(payload.sysConfig);
     setActiveDay(payload.activeDay || 'Day 1');
-    setActiveTab(payload.activeTab || 'staff');
+    setActiveTab(payload.activeTab === 'ai-design' || !payload.activeTab ? 'staff' : payload.activeTab);
     setStaffingStateRaw({
       ...createDefaultStaffingState(),
       ...(payload.staffing || {}),
@@ -1944,8 +2013,7 @@ const AppContent = () => {
           <button onClick={() => setActiveTab('dashboard')} className={`w-full flex items-center gap-3 px-6 py-3 hover:bg-slate-50 text-slate-600 ${activeTab==='dashboard'?'bg-indigo-50 text-indigo-600 border-r-4 border-indigo-600':''}`}><Layout size={18} /><span className="text-sm font-bold">總覽儀表板</span></button>
           <button onClick={() => setActiveTab('staff')} className={`w-full flex items-center gap-3 px-6 py-3 hover:bg-slate-50 text-slate-600 ${activeTab==='staff'?'bg-indigo-50 text-indigo-600 border-r-4 border-indigo-600':''}`}><Users size={18} /><span className="text-sm font-bold">人手分配</span></button>
           <button onClick={() => setActiveTab('venue')} className={`w-full flex items-center gap-3 px-6 py-3 hover:bg-slate-50 text-slate-600 ${activeTab==='venue'?'bg-indigo-50 text-indigo-600 border-r-4 border-indigo-600':''}`}><MapPin size={18} /><span className="text-sm font-bold">地點分配</span></button>
-          <button onClick={() => setActiveTab('activity-board')} className={`w-full flex items-center gap-3 px-6 py-3 hover:bg-slate-50 text-slate-600 ${activeTab==='activity-board'?'bg-indigo-50 text-indigo-600 border-r-4 border-indigo-600':''}`}><Grid size={18} /><span className="text-sm font-bold">活動日編排系統</span></button>
-          <button onClick={() => setActiveTab('ai-design')} className={`w-full flex items-center gap-3 px-6 py-3 hover:bg-slate-50 text-slate-600 ${activeTab==='ai-design'?'bg-indigo-50 text-indigo-600 border-r-4 border-indigo-600':''}`}><Cpu size={18} /><span className="text-sm font-bold">AI 課程設計</span></button>
+          <button onClick={() => setActiveTab('activity-board')} className={`w-full flex items-center gap-3 px-6 py-3 hover:bg-slate-50 text-slate-600 ${activeTab==='activity-board'?'bg-indigo-50 text-indigo-600 border-r-4 border-indigo-600':''}`}><Grid size={18} /><span className="text-sm font-bold">整合課表</span></button>
         </div>
         <div className="p-3 border-t space-y-2">
           <button
@@ -1964,7 +2032,7 @@ const AppContent = () => {
         <header className="bg-white h-16 border-b px-4 flex items-center justify-between shadow-sm z-20 flex-shrink-0 gap-3 print:hidden">
            <div className="flex items-center gap-3 min-w-0">
             <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="p-2 hover:bg-slate-100 rounded-lg text-slate-600"><Menu size={20} /></button>
-            <h1 className="text-lg font-bold text-slate-800 truncate">{activeTab === 'dashboard' ? '總覽儀表板' : activeTab === 'staff' ? '智能人手編配系統' : activeTab === 'venue' ? '地點分配' : activeTab === 'activity-board' ? '活動日編排系統' : 'AI 課程設計'}</h1>
+            <h1 className="text-lg font-bold text-slate-800 truncate">{activeTab === 'dashboard' ? '總覽儀表板' : activeTab === 'staff' ? '智能人手編配系統' : activeTab === 'venue' ? '地點分配' : '整合課表'}</h1>
             <div className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${activeSave ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
               <Lock size={12} />
               <span className="max-w-[160px] truncate">{activeSave ? activeSave.name : '未存檔設定'}</span>
@@ -2006,8 +2074,6 @@ const AppContent = () => {
               staffingState={staffingState}
               setStaffingState={setStaffingState}
               saveLoadToken={saveLoadToken}
-              onQuickSave={handleQuickSave}
-              onOpenSaveManager={() => setShowSaveManager(true)}
               onOpenClassSettings={() => setShowClassSettingsModal(true)}
             />
           )}
@@ -2031,7 +2097,6 @@ const AppContent = () => {
               setActivityBoard={setActivityBoard}
             />
           )}
-          {activeTab === 'ai-design' && <AiDesignView />}
         </div>
       </div>
 

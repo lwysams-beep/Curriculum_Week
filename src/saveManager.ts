@@ -70,6 +70,8 @@ export interface StaffingState {
   defaultCapacity: number;
   assignMode: 'AVERAGE' | 'JOB_BASED';
   jobTargets: Record<string, number>;
+  jobLimitScope?: 'GLOBAL' | 'DAILY';
+  assignOrder?: ('class_head' | 'subject_teacher' | 'cross_fill')[];
 }
 
 export interface ActivityCell {
@@ -308,6 +310,8 @@ export function createDefaultStaffingState(): StaffingState {
     defaultCapacity: 2,
     assignMode: 'AVERAGE',
     jobTargets: { 副校長: 1, 主任: 3 },
+    jobLimitScope: 'GLOBAL',
+    assignOrder: ['class_head', 'subject_teacher', 'cross_fill'],
   };
 }
 
