@@ -53,6 +53,8 @@ interface ActivityDaySystemProps {
       | ((prev: Record<string, ActivityDayData>) => Record<string, ActivityDayData>),
     markDirty?: boolean
   ) => void;
+  isTwoWaySynced: boolean;
+  onEnableTwoWaySync: () => void;
 }
 
 const EXTRA_LOCATIONS = [
@@ -103,6 +105,8 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
   venueSchedule,
   activityBoard,
   setActivityBoard,
+  isTwoWaySynced,
+  onEnableTwoWaySync,
 }) => {
   const availableLocations = useMemo(() => {
     const customVenues = getEffectiveVenues(config);
@@ -251,8 +255,10 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
 
   const dutyAlertCount = useMemo(() => {
     const excludedSet = new Set(staffingState.excludedTeachers);
+    const disabledSet = new Set(effectiveDuty.disabledSlots || []);
     let count = 0;
     DUTY_SLOTS.forEach((slotMeta) => {
+      if (disabledSet.has(slotMeta.key)) return;
       const slotPosts = effectiveDuty.slots[slotMeta.key] || {};
       slotMeta.posts.forEach((post) => {
         (slotPosts[post] || []).forEach((entry) => {
@@ -461,6 +467,7 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
 
       return nextBoard;
     });
+    onEnableTwoWaySync();
   };
 
   // 3.1 Apply Activity Context
@@ -702,9 +709,18 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
         ],
       ];
       DUTY_SLOTS.forEach((slotMeta) => {
+        const allDisabled = chunkMeta.every(({ dDuty }) =>
+          (dDuty.disabledSlots || []).includes(slotMeta.key)
+        );
+        if (allDisabled) return;
+
         slotMeta.posts.forEach((post) => {
           const row = [slotMeta.label, slotMeta.time, post];
           chunkMeta.forEach(({ dDuty }) => {
+            if ((dDuty.disabledSlots || []).includes(slotMeta.key)) {
+              row.push('（不編排）');
+              return;
+            }
             const entries = dDuty.slots[slotMeta.key]?.[post] || [];
             const formatted = entries
               .map((e) => {
@@ -1266,7 +1282,13 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {DUTY_SLOTS.map((slotMeta) => (
+                {DUTY_SLOTS.map((slotMeta) => {
+                  const allDisabledInChunk = chunkData.every(({ dDuty }) =>
+                    (dDuty.disabledSlots || []).includes(slotMeta.key)
+                  );
+                  if (allDisabledInChunk) return null;
+
+                  return (
                   <React.Fragment key={slotMeta.key}>
                     {slotMeta.posts.map((post, idx) => (
                       <tr
@@ -1288,6 +1310,19 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
                           {post}
                         </td>
                         {chunkData.map(({ dKey, dDuty, dCounts }) => {
+                          const isDaySlotDisabled = (
+                            dDuty.disabledSlots || []
+                          ).includes(slotMeta.key);
+                          if (isDaySlotDisabled) {
+                            return (
+                              <td
+                                key={dKey}
+                                className="p-1.5 border-r last:border-r-0 border-slate-200 text-center bg-slate-50/70 text-slate-400 text-[10px]"
+                              >
+                                —
+                              </td>
+                            );
+                          }
                           const entries = dDuty.slots[slotMeta.key]?.[post] || [];
                           return (
                             <td
@@ -1354,7 +1389,8 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
                       </tr>
                     )}
                   </React.Fragment>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1370,6 +1406,11 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
         <div className="text-xs font-black text-indigo-900 flex items-center gap-2">
           <Calendar size={15} className="text-indigo-600" />
           <span>全期操作（Day 1 – Day {config.daysCount} 全部天數）</span>
+          {isTwoWaySynced && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+              <Check size={11} /> 雙向自動同步已啟用
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button

@@ -74,7 +74,10 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
       isOverloaded: boolean;
     }[] = [];
 
+    const disabledSet = new Set(duty.disabledSlots || []);
+
     DUTY_SLOTS.forEach((slotMeta) => {
+      if (disabledSet.has(slotMeta.key)) return;
       const slotPosts = duty.slots[slotMeta.key] || {};
       slotMeta.posts.forEach((post) => {
         const entries = slotPosts[post] || [];
@@ -179,7 +182,22 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
   ]);
 
   const handleLoadWeekdayPreset = (weekday: number) => {
-    setDuty(createDefaultDutySchedule(weekday, duty.overloadThreshold));
+    const preset = createDefaultDutySchedule(weekday, duty.overloadThreshold);
+    preset.disabledSlots = [...(duty.disabledSlots || [])];
+    setDuty(preset);
+  };
+
+  const handleToggleSlotDisabled = (slotKey: DutySlotKey) => {
+    setDuty((prev) => {
+      const current = prev.disabledSlots || [];
+      const exists = current.includes(slotKey);
+      return {
+        ...prev,
+        disabledSlots: exists
+          ? current.filter((k) => k !== slotKey)
+          : [...current, slotKey],
+      };
+    });
   };
 
   const handleRemoveEntry = (
@@ -369,18 +387,49 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
 
           {/* 3 Duty Slot Tables */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            {DUTY_SLOTS.map((slotMeta) => (
+            {DUTY_SLOTS.map((slotMeta) => {
+              const isSlotDisabled = (duty.disabledSlots || []).includes(
+                slotMeta.key
+              );
+              return (
               <div
                 key={slotMeta.key}
-                className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-sm flex flex-col"
+                className={`border rounded-xl overflow-hidden shadow-sm flex flex-col transition-all ${
+                  isSlotDisabled
+                    ? 'border-slate-200 bg-slate-100/70 opacity-65'
+                    : 'border-slate-200 bg-white'
+                }`}
               >
-                <div className="bg-slate-800 text-white px-3.5 py-2 flex items-center justify-between">
-                  <span className="font-bold text-sm">{slotMeta.label}</span>
-                  <span className="text-xs text-amber-300 font-mono font-bold">
-                    {slotMeta.time}
-                  </span>
+                <div className="bg-slate-800 text-white px-3.5 py-2 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="font-bold text-sm">{slotMeta.label}</span>
+                    <span className="text-[11px] text-amber-300 font-mono font-bold ml-2">
+                      {slotMeta.time}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSlotDisabled(slotMeta.key)}
+                    className={`px-2 py-0.5 rounded text-[11px] font-bold border transition-colors ${
+                      isSlotDisabled
+                        ? 'bg-red-500 text-white border-red-400 hover:bg-red-600'
+                        : 'bg-emerald-500 text-white border-emerald-400 hover:bg-emerald-600'
+                    }`}
+                    title="點擊切換此時段是否需要編排當值（例如半天上課可停用午膳二）"
+                  >
+                    {isSlotDisabled ? '✕ 不編排' : '✓ 啟用'}
+                  </button>
                 </div>
 
+                {isSlotDisabled ? (
+                  <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-500">
+                    <Clock size={28} className="text-slate-300 mb-2" />
+                    <div className="text-xs font-bold">此時段已設為「不編排」</div>
+                    <div className="text-[11px] text-slate-400 mt-1">
+                      適用於半天上課或特別安排，列印及警示均會略過此時段
+                    </div>
+                  </div>
+                ) : (
                 <div className="divide-y divide-slate-100 flex-1">
                   {slotMeta.posts.map((post) => {
                     const entries = duty.slots[slotMeta.key]?.[post] || [];
@@ -491,14 +540,16 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
                     );
                   })}
                 </div>
+                )}
 
-                {slotMeta.remark && (
+                {!isSlotDisabled && slotMeta.remark && (
                   <div className="px-3 py-2 bg-slate-50 border-t text-[10px] text-slate-500 leading-relaxed">
                     {slotMeta.remark}
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 

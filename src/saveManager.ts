@@ -268,6 +268,7 @@ export const DEFAULT_WEEKDAY_DUTIES: Record<
 export interface DayDutySchedule {
   weekday: number; // 1 (Mon) to 5 (Fri)
   overloadThreshold: number; // default 5
+  disabledSlots?: DutySlotKey[]; // e.g. ['lunch2'] for half-day school
   slots: Record<DutySlotKey, Record<string, string[]>>;
 }
 
@@ -289,6 +290,7 @@ export function createDefaultDutySchedule(weekday: number, overloadThreshold = 5
   return {
     weekday: safeDay,
     overloadThreshold,
+    disabledSlots: [],
     slots: JSON.parse(JSON.stringify(DEFAULT_WEEKDAY_DUTIES[safeDay])),
   };
 }
@@ -350,6 +352,7 @@ export interface SavePayload {
   staffing: StaffingState;
   venueSchedule: Record<string, any>;
   activityBoard?: Record<string, ActivityDayData>;
+  isTwoWaySynced?: boolean;
 }
 
 export interface SaveMetadataSummary {

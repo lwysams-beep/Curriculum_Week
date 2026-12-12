@@ -843,6 +843,8 @@ const StaffingSystem = ({
   setStaffingState,
   saveLoadToken,
   onOpenClassSettings,
+  onPullFromActivityBoard,
+  hasActivityBoardTeachers,
 }: {
   config: SysConfig;
   activeDay: string;
@@ -851,6 +853,8 @@ const StaffingSystem = ({
   setStaffingState: (updater: (prev: StaffingState) => StaffingState, markDirty?: boolean) => void;
   saveLoadToken: number;
   onOpenClassSettings: () => void;
+  onPullFromActivityBoard: () => void;
+  hasActivityBoardTeachers: boolean;
 }) => {
   const [showConfig, setShowConfig] = useState(true);
   const [showStatsModal, setShowStatsModal] = useState(false);
@@ -1608,12 +1612,23 @@ const StaffingSystem = ({
            </button>
            <button onClick={handleUndo} disabled={history.length === 0} className={`p-1.5 rounded border flex items-center gap-1 ${history.length > 0 ? 'bg-white text-indigo-600 hover:bg-indigo-50 border-indigo-200' : 'bg-slate-100 text-slate-300 border-slate-200'}`}><Undo2 size={16}/> 撤銷</button>
            <div className="flex bg-slate-100 p-0.5 rounded">
-             {Array.from({length: config.daysCount}, (_, i) => `Day ${i+1}`).map((d: any) => (
-               <button key={d} onClick={() => setActiveDay(d)} className={`px-3 py-1 text-xs font-bold rounded ${activeDay === d ? 'bg-white shadow text-indigo-600' : 'text-slate-500'}`}>{d}</button>
-             ))}
+             {Array.from({length: config.daysCount}, (_, i) => `Day ${i+1}`).map((d: any) => {
+               const dayCount = (schedule[d] || []).reduce((sum: number, s: any) => sum + (s.teachers?.length || 0), 0);
+               return (
+                 <button key={d} onClick={() => setActiveDay(d)} className={`px-3 py-1 text-xs font-bold rounded flex items-center gap-1.5 ${activeDay === d ? 'bg-white shadow text-indigo-600' : 'text-slate-500'}`}>
+                   <span>{d}</span>
+                   <span className={`text-[10px] px-1 rounded-full ${dayCount > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-400'}`}>
+                     {dayCount}
+                   </span>
+                 </button>
+               );
+             })}
            </div>
         </div>
         <div className="flex gap-2">
+           {hasActivityBoardTeachers && (
+             <button onClick={onPullFromActivityBoard} className="flex items-center gap-1 px-3 py-1.5 bg-white border border-emerald-300 text-emerald-700 rounded text-xs font-bold hover:bg-emerald-50 shadow-sm" title="將整合課表的人手安排帶回人手分配頁"><RefreshCw size={13}/> 由整合課表帶回</button>
+           )}
            <button onClick={onOpenClassSettings} className="flex items-center gap-1 px-3 py-1.5 bg-white border border-indigo-300 text-indigo-700 rounded text-xs font-bold hover:bg-indigo-50 shadow-sm"><Layers size={14}/> 設定班別</button>
            <button onClick={() => setShowStatsModal(true)} className="flex items-center gap-1 px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded text-xs font-bold hover:bg-slate-50"><BarChart size={14}/> 統計</button>
            <button onClick={handleOpenSmartAssign} className="flex items-center gap-1 px-3 py-1.5 bg-indigo-600 text-white rounded text-xs font-bold hover:bg-indigo-700 shadow-sm"><Calculator size={14}/> 智能編配</button>
@@ -1907,6 +1922,7 @@ const AppContent = () => {
   const [staffingState, setStaffingStateRaw] = useState<StaffingState>(() => createDefaultStaffingState());
   const [venueSchedule, setVenueScheduleRaw] = useState<Record<string, any>>({});
   const [activityBoard, setActivityBoardRaw] = useState<Record<string, ActivityDayData>>({});
+  const [isTwoWaySynced, setIsTwoWaySynced] = useState(false);
 
   const [saves, setSaves] = useState<SaveRecord[]>(() => loadLocalSaves());
   const [activeSaveId, setActiveSaveId] = useState<string | null>(null);
@@ -1962,6 +1978,19 @@ const AppContent = () => {
     }
   }, [user]);
 
+  const computeDayDateStr = (startDate: string, dayKey: string) => {
+    try {
+      const m = dayKey.match(/\d+/);
+      const dayNum = m ? parseInt(m[0], 10) : 1;
+      const d = new Date(startDate);
+      if (isNaN(d.getTime())) return startDate;
+      d.setDate(d.getDate() + (dayNum - 1));
+      return d.toISOString().split('T')[0];
+    } catch {
+      return startDate;
+    }
+  };
+
   const setStaffingState = (
     updater: (prev: StaffingState) => StaffingState,
     markDirty = true
@@ -1970,6 +1999,36 @@ const AppContent = () => {
       const next = updater(prev);
       if (next !== prev && markDirty) {
         setHasUnsavedChanges(true);
+        if (isTwoWaySynced && next.schedule !== prev.schedule && sysConfig) {
+          setActivityBoardRaw((prevBoard) => {
+            const nextBoard: Record<string, ActivityDayData> = { ...prevBoard };
+            Object.keys(next.schedule).forEach((dayKey) => {
+              if (next.schedule[dayKey] === prev.schedule[dayKey]) return;
+              const currentDay = prevBoard[dayKey] || {
+                eventName: sysConfig.eventName || '全方位學習日',
+                eventDate: computeDayDateStr(sysConfig.startDate, dayKey),
+                recessBeforePeriods: [3, 5],
+                cells: {},
+              };
+              const nextCells = { ...currentDay.cells };
+              (next.schedule[dayKey] || []).forEach((slot) => {
+                const key = `${slot.classId}_${slot.period}`;
+                const existing = nextCells[key];
+                if (existing) {
+                  nextCells[key] = { ...existing, teachers: [...slot.teachers] };
+                } else if (slot.teachers.length > 0) {
+                  nextCells[key] = {
+                    act: '活動課節',
+                    loc: '課室',
+                    teachers: [...slot.teachers],
+                  };
+                }
+              });
+              nextBoard[dayKey] = { ...currentDay, cells: nextCells };
+            });
+            return nextBoard;
+          });
+        }
       }
       return next;
     });
@@ -1980,6 +2039,55 @@ const AppContent = () => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
       if (next !== prev && markDirty) {
         setHasUnsavedChanges(true);
+        if (isTwoWaySynced && sysConfig) {
+          const venues = getEffectiveVenues(sysConfig);
+          const classes = getClassesForConfig(sysConfig);
+          setActivityBoardRaw((prevBoard) => {
+            const nextBoard: Record<string, ActivityDayData> = { ...prevBoard };
+            for (let d = 1; d <= sysConfig.daysCount; d++) {
+              const dayKey = `Day ${d}`;
+              if (next[dayKey] === prev[dayKey]) continue;
+              const currentDay = prevBoard[dayKey] || {
+                eventName: sysConfig.eventName || '全方位學習日',
+                eventDate: computeDayDateStr(sysConfig.startDate, dayKey),
+                recessBeforePeriods: [3, 5],
+                cells: {},
+              };
+              const nextCells = { ...currentDay.cells };
+              classes.forEach((cls) => {
+                for (let p = 1; p <= sysConfig.periodsCount; p++) {
+                  let newVenue = '';
+                  for (const v of venues) {
+                    if ((next[dayKey]?.[v]?.[p] || []).includes(cls)) {
+                      newVenue = v;
+                      break;
+                    }
+                  }
+                  let oldVenue = '';
+                  for (const v of venues) {
+                    if ((prev[dayKey]?.[v]?.[p] || []).includes(cls)) {
+                      oldVenue = v;
+                      break;
+                    }
+                  }
+                  if (newVenue !== oldVenue) {
+                    const key = `${cls}_${p}`;
+                    const existing = nextCells[key];
+                    if (newVenue) {
+                      nextCells[key] = existing
+                        ? { ...existing, loc: newVenue }
+                        : { act: '活動課節', loc: newVenue, teachers: [] };
+                    } else if (existing && venues.includes(existing.loc)) {
+                      nextCells[key] = { ...existing, loc: '課室' };
+                    }
+                  }
+                }
+              });
+              nextBoard[dayKey] = { ...currentDay, cells: nextCells };
+            }
+            return nextBoard;
+          });
+        }
       }
       return next;
     });
@@ -1995,6 +2103,82 @@ const AppContent = () => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
       if (next !== prev && markDirty) {
         setHasUnsavedChanges(true);
+        if (isTwoWaySynced && sysConfig) {
+          const activeClasses = getClassesForConfig(sysConfig);
+          const venues = getEffectiveVenues(sysConfig);
+          const venueSet = new Set(venues);
+
+          // Mirror teachers from 整合課表 -> 人手分配
+          setStaffingStateRaw((prevStaff) => {
+            let staffChanged = false;
+            const nextSchedule = { ...prevStaff.schedule };
+            Object.keys(next).forEach((dayKey) => {
+              if (next[dayKey] === prev[dayKey]) return;
+              const nextCells = next[dayKey]?.cells || {};
+              const prevCells = prev[dayKey]?.cells || {};
+              if (nextCells === prevCells) return;
+
+              const oldSlots = prevStaff.schedule[dayKey] || [];
+              const rebuiltSlots = activeClasses.flatMap((cls) =>
+                Array.from({ length: sysConfig.periodsCount }, (_, i) => {
+                  const p = i + 1;
+                  const cell = nextCells[`${cls}_${p}`];
+                  const oldSlot = oldSlots.find(
+                    (s) => s.classId === cls && s.period === p
+                  );
+                  const teachers = cell ? [...(cell.teachers || [])] : [];
+                  return {
+                    classId: cls,
+                    period: p,
+                    teachers,
+                    capacity: Math.max(
+                      oldSlot?.capacity || prevStaff.defaultCapacity,
+                      teachers.length
+                    ),
+                  };
+                })
+              );
+              nextSchedule[dayKey] = rebuiltSlots;
+              staffChanged = true;
+            });
+            return staffChanged
+              ? { ...prevStaff, schedule: nextSchedule }
+              : prevStaff;
+          });
+
+          // Mirror venues from 整合課表 -> 地點分配
+          setVenueScheduleRaw((prevVenue) => {
+            let venueChanged = false;
+            const nextVenue: Record<string, any> = { ...prevVenue };
+            Object.keys(next).forEach((dayKey) => {
+              if (next[dayKey] === prev[dayKey]) return;
+              const nextCells = next[dayKey]?.cells || {};
+              const prevCells = prev[dayKey]?.cells || {};
+              if (nextCells === prevCells) return;
+
+              const dayObj: Record<string, Record<number, string[]>> = {};
+              venues.forEach((v) => {
+                dayObj[v] = {};
+                for (let p = 1; p <= sysConfig.periodsCount; p++) {
+                  dayObj[v][p] = [];
+                }
+              });
+
+              activeClasses.forEach((cls) => {
+                for (let p = 1; p <= sysConfig.periodsCount; p++) {
+                  const loc = nextCells[`${cls}_${p}`]?.loc || '';
+                  if (venueSet.has(loc)) {
+                    dayObj[loc][p].push(cls);
+                  }
+                }
+              });
+
+              nextVenue[dayKey] = dayObj;
+              venueChanged = true;
+            });
+            return venueChanged ? nextVenue : prevVenue;
+          });
+        }
       }
       return next;
     });
@@ -2029,6 +2213,7 @@ const AppContent = () => {
     staffing: staffingState,
     venueSchedule,
     activityBoard,
+    isTwoWaySynced,
   });
 
   const handleWizardComplete = (config: SysConfig) => {
@@ -2038,6 +2223,7 @@ const AppContent = () => {
     setStaffingStateRaw(createDefaultStaffingState());
     setVenueScheduleRaw({});
     setActivityBoardRaw({});
+    setIsTwoWaySynced(false);
     setActiveSaveId(null);
     setHasUnsavedChanges(false);
     setSaveLoadToken((t) => t + 1);
@@ -2055,6 +2241,7 @@ const AppContent = () => {
     });
     setVenueScheduleRaw(payload.venueSchedule || {});
     setActivityBoardRaw(payload.activityBoard || {});
+    setIsTwoWaySynced(Boolean(payload.isTwoWaySynced));
     setActiveSaveId(save.id);
     setHasUnsavedChanges(false);
     setSaveLoadToken((t) => t + 1);
@@ -2336,6 +2523,53 @@ const AppContent = () => {
     showToast('✅ 地點設定已更新（記得點擊「儲存變更」保存至存檔）');
   };
 
+  const handlePullStaffingFromActivityBoard = () => {
+    if (!sysConfig) return;
+    if (
+      !window.confirm(
+        `確定要將「整合課表」中 ${activeDay} 的教師安排帶回「人手分配」頁嗎？`
+      )
+    ) {
+      return;
+    }
+    const dayCells = activityBoard[activeDay]?.cells || {};
+    const activeClasses = getClassesForConfig(sysConfig);
+
+    setStaffingState((prev) => {
+      const existingSlots = prev.schedule[activeDay] || [];
+      const nextSlots = activeClasses.flatMap((cls) =>
+        Array.from({ length: sysConfig.periodsCount }, (_, i) => {
+          const p = i + 1;
+          const cell = dayCells[`${cls}_${p}`];
+          const oldSlot = existingSlots.find(
+            (s) => s.classId === cls && s.period === p
+          );
+          const teachers =
+            cell && cell.teachers && cell.teachers.length > 0
+              ? [...cell.teachers]
+              : oldSlot?.teachers || [];
+          return {
+            classId: cls,
+            period: p,
+            teachers,
+            capacity: Math.max(
+              oldSlot?.capacity || prev.defaultCapacity,
+              teachers.length
+            ),
+          };
+        })
+      );
+      return {
+        ...prev,
+        schedule: {
+          ...prev.schedule,
+          [activeDay]: nextSlots,
+        },
+      };
+    });
+    showToast(`✅ 已將整合課表 ${activeDay} 的人手帶回人手分配頁`);
+  };
+
   if (!isSystemStarted || !sysConfig) {
     return (
       <SetupWizard
@@ -2430,6 +2664,10 @@ const AppContent = () => {
               setStaffingState={setStaffingState}
               saveLoadToken={saveLoadToken}
               onOpenClassSettings={() => setShowClassSettingsModal(true)}
+              onPullFromActivityBoard={handlePullStaffingFromActivityBoard}
+              hasActivityBoardTeachers={Object.values(
+                activityBoard[activeDay]?.cells || {}
+              ).some((c) => (c?.teachers?.length || 0) > 0)}
             />
           )}
           {activeTab === 'venue' && (
@@ -2451,6 +2689,11 @@ const AppContent = () => {
               venueSchedule={venueSchedule}
               activityBoard={activityBoard}
               setActivityBoard={setActivityBoard}
+              isTwoWaySynced={isTwoWaySynced}
+              onEnableTwoWaySync={() => {
+                setIsTwoWaySynced(true);
+                showToast('🔄 已同步全期人手／地點，並啟用雙向自動同步！');
+              }}
             />
           )}
         </div>
