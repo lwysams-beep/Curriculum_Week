@@ -344,56 +344,122 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
     });
   };
 
-  // Sync directly from StaffingSystem & VenueAllocationSystem for activeDay
-  const handleSyncFromStaffingAndVenue = () => {
-    const staffSlots = staffingState.schedule[activeDay] || [];
-    const dayVenues = venueSchedule[activeDay] || {};
+  const allDayKeys = useMemo(
+    () => Array.from({ length: config.daysCount }, (_, i) => `Day ${i + 1}`),
+    [config.daysCount]
+  );
 
-    const hasExisting = Object.keys(dayData.cells).length > 0;
+  const getDayDataFor = (dayKey: string): ActivityDayData => {
+    const existing = activityBoard[dayKey];
+    if (existing) return existing;
+    return {
+      eventName: config.eventName || '全方位學習日',
+      eventDate: computeDayDate(config.startDate, dayKey),
+      recessBeforePeriods: [3, 5],
+      cells: {},
+    };
+  };
+
+  const getEffectiveDutyFor = (dData: ActivityDayData): DayDutySchedule => {
+    if (dData.dutySchedule) return dData.dutySchedule;
+    const wd = getWeekdayFromDate(dData.eventDate);
+    return createDefaultDutySchedule(wd, 5);
+  };
+
+  const getDailyLessonCountsFor = (
+    dayKey: string,
+    dData: ActivityDayData
+  ): Record<string, number> => {
+    const boardCounts: Record<string, number> = {};
+    Object.values(dData.cells).forEach((cell) => {
+      (cell.teachers || []).forEach((t) => {
+        boardCounts[t] = (boardCounts[t] || 0) + 1;
+      });
+    });
+    const staffCounts: Record<string, number> = {};
+    (staffingState.schedule[dayKey] || []).forEach((slot) => {
+      (slot.teachers || []).forEach((t) => {
+        staffCounts[t] = (staffCounts[t] || 0) + 1;
+      });
+    });
+    const combined: Record<string, number> = {};
+    const allKeys = new Set([
+      ...staffingState.teacherList,
+      ...Object.keys(boardCounts),
+      ...Object.keys(staffCounts),
+    ]);
+    allKeys.forEach((t) => {
+      combined[t] = Math.max(boardCounts[t] || 0, staffCounts[t] || 0);
+    });
+    return combined;
+  };
+
+  // Sync directly from StaffingSystem & VenueAllocationSystem for ALL days (Day 1..Day N)
+  const handleSyncAllDaysFromStaffingAndVenue = () => {
+    const hasExisting = allDayKeys.some(
+      (dKey) => Object.keys(activityBoard[dKey]?.cells || {}).length > 0
+    );
     if (
       hasExisting &&
       !window.confirm(
-        `確定要從「人手分配」及「地點分配」同步 ${activeDay} 的教師與場地資料？\n（已填寫的活動名稱會保留，教師與場地會更新為最新分配）`
+        `確定要將全期所有天數（Day 1 – Day ${config.daysCount}）的「人手分配」及「地點分配」同步至整合課表？\n（各日已填寫的活動名稱會保留，教師與場地會更新為最新分配）`
       )
     ) {
       return;
     }
 
-    updateDayData((prev) => {
-      const nextCells: Record<string, ActivityCell> = { ...prev.cells };
+    setActivityBoard((prev) => {
+      const nextBoard: Record<string, ActivityDayData> = { ...prev };
 
-      allActiveClasses.forEach((cls) => {
-        for (let p = 1; p <= config.periodsCount; p++) {
-          const key = `${cls}_${p}`;
-          const staffSlot = staffSlots.find(
-            (s) => s.classId === cls && s.period === p
-          );
-          const teachersFromStaff = staffSlot?.teachers || [];
+      allDayKeys.forEach((dayKey) => {
+        const currentDay = prev[dayKey] || {
+          eventName: config.eventName || '全方位學習日',
+          eventDate: computeDayDate(config.startDate, dayKey),
+          recessBeforePeriods: [3, 5],
+          cells: {},
+        };
+        const staffSlots = staffingState.schedule[dayKey] || [];
+        const dayVenues = venueSchedule[dayKey] || {};
+        const nextCells: Record<string, ActivityCell> = { ...currentDay.cells };
 
-          let venueFound = '';
-          for (const venueName of Object.keys(dayVenues)) {
-            const clsList: string[] = dayVenues[venueName]?.[p] || [];
-            if (clsList.includes(cls)) {
-              venueFound = venueName;
-              break;
+        allActiveClasses.forEach((cls) => {
+          for (let p = 1; p <= config.periodsCount; p++) {
+            const key = `${cls}_${p}`;
+            const staffSlot = staffSlots.find(
+              (s) => s.classId === cls && s.period === p
+            );
+            const teachersFromStaff = staffSlot?.teachers || [];
+
+            let venueFound = '';
+            for (const venueName of Object.keys(dayVenues)) {
+              const clsList: string[] = dayVenues[venueName]?.[p] || [];
+              if (clsList.includes(cls)) {
+                venueFound = venueName;
+                break;
+              }
+            }
+
+            if (teachersFromStaff.length > 0 || venueFound) {
+              const existingCell = nextCells[key];
+              nextCells[key] = {
+                act: existingCell?.act || '活動課節',
+                loc: venueFound || existingCell?.loc || '課室',
+                teachers:
+                  teachersFromStaff.length > 0
+                    ? [...teachersFromStaff]
+                    : existingCell?.teachers || [],
+              };
             }
           }
+        });
 
-          if (teachersFromStaff.length > 0 || venueFound) {
-            const existingCell = nextCells[key];
-            nextCells[key] = {
-              act: existingCell?.act || '活動課節',
-              loc: venueFound || existingCell?.loc || '課室',
-              teachers:
-                teachersFromStaff.length > 0
-                  ? [...teachersFromStaff]
-                  : existingCell?.teachers || [],
-            };
-          }
-        }
+        nextBoard[dayKey] = {
+          ...currentDay,
+          cells: nextCells,
+        };
       });
 
-      return { ...prev, cells: nextCells };
+      return nextBoard;
     });
   };
 
@@ -565,80 +631,105 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
     updateDayData((prev) => ({ ...prev, cells: {} }));
   };
 
-  const handleExportExcel = () => {
+  const handleExportAllDaysExcel = () => {
     const wb = XLSX.utils.book_new();
     const enabledGrades = STAFFING_LEVELS.filter((g) =>
       config.selectedGrades.includes(g)
     );
 
-    enabledGrades.forEach((grade) => {
-      const classes = getClassesForConfig(config, grade);
-      if (classes.length === 0) return;
+    allDayKeys.forEach((dayKey, dayIdx) => {
+      const dData = getDayDataFor(dayKey);
+      const dDuty = getEffectiveDutyFor(dData);
+      const dayBanner = `${dayKey} • ${dData.eventDate}（${WEEKDAY_NAMES[dDuty.weekday] || ''}）`;
 
-      const rows: string[][] = [];
-      rows.push(['香海正覺蓮社佛教正覺蓮社學校']);
-      rows.push([
-        `${displayEventTitle} - ${grade} (${activeDay} ${dayData.eventDate})`,
-      ]);
-      rows.push(['節次', ...classes]);
+      enabledGrades.forEach((grade) => {
+        const classes = getClassesForConfig(config, grade);
+        if (classes.length === 0) return;
 
-      for (let p = 1; p <= config.periodsCount; p++) {
-        if (dayData.recessBeforePeriods.includes(p)) {
-          rows.push(['小息', ...classes.map(() => 'RECESS')]);
-        }
-        const row = [`第 ${p} 節`];
-        classes.forEach((cls) => {
-          const cell = dayData.cells[`${cls}_${p}`];
-          if (cell) {
-            const shortTeachers = cell.teachers.map((t) =>
-              getTeacherShortName(t, staffingState.teacherDetails)
-            );
-            const parts = [
-              cell.loc ? `[${cell.loc}]` : '',
-              cell.act || '',
-              shortTeachers.length > 0 ? shortTeachers.join('、') : '',
-            ].filter(Boolean);
-            row.push(parts.join('\n'));
-          } else {
-            row.push('');
+        const rows: string[][] = [];
+        rows.push(['香海正覺蓮社佛教正覺蓮社學校']);
+        rows.push([`${displayEventTitle} - ${grade} (${dayBanner})`]);
+        rows.push(['節次', ...classes]);
+
+        for (let p = 1; p <= config.periodsCount; p++) {
+          if (dData.recessBeforePeriods.includes(p)) {
+            rows.push(['小息', ...classes.map(() => 'RECESS')]);
           }
-        });
-        rows.push(row);
-      }
+          const row = [`第 ${p} 節`];
+          classes.forEach((cls) => {
+            const cell = dData.cells[`${cls}_${p}`];
+            if (cell) {
+              const shortTeachers = cell.teachers.map((t) =>
+                getTeacherShortName(t, staffingState.teacherDetails)
+              );
+              const parts = [
+                cell.loc ? `[${cell.loc}]` : '',
+                cell.act || '',
+                shortTeachers.length > 0 ? shortTeachers.join('、') : '',
+              ].filter(Boolean);
+              row.push(parts.join('\n'));
+            } else {
+              row.push('');
+            }
+          });
+          rows.push(row);
+        }
 
-      const ws = XLSX.utils.aoa_to_sheet(rows);
-      XLSX.utils.book_append_sheet(wb, ws, grade);
-    });
-
-    // Also export separate Duty Table sheet
-    const dutyRows: string[][] = [
-      ['香海正覺蓮社佛教正覺蓮社學校'],
-      [`${displayEventTitle} - 小息及午膳當值表 (${activeDay} ${dayData.eventDate} ${WEEKDAY_NAMES[effectiveDuty.weekday] || ''})`],
-      ['時段', '時間', '崗位', '當值教師'],
-    ];
-    DUTY_SLOTS.forEach((slotMeta) => {
-      slotMeta.posts.forEach((post) => {
-        const entries = effectiveDuty.slots[slotMeta.key]?.[post] || [];
-        const formatted = entries
-          .map((e) => {
-            const r = resolveDutyEntryToTeacher(
-              e,
-              staffingState.teacherList,
-              staffingState.teacherDetails
-            );
-            return `${r.prefix}${r.shortName}`;
-          })
-          .join('、');
-        dutyRows.push([slotMeta.label, slotMeta.time, post, formatted]);
+        const ws = XLSX.utils.aoa_to_sheet(rows);
+        XLSX.utils.book_append_sheet(wb, ws, `D${dayIdx + 1}_${grade}`);
       });
     });
-    const wsDuty = XLSX.utils.aoa_to_sheet(dutyRows);
-    XLSX.utils.book_append_sheet(wb, wsDuty, '小息當值表');
 
-    XLSX.writeFile(
-      wb,
-      `${displayEventTitle || '活動課表'}_${activeDay}.xlsx`
-    );
+    // Horizontal multi-day Duty Table(s), max 5 days per sheet
+    for (let start = 0; start < allDayKeys.length; start += 5) {
+      const chunk = allDayKeys.slice(start, start + 5);
+      const chunkMeta = chunk.map((dKey) => {
+        const dData = getDayDataFor(dKey);
+        const dDuty = getEffectiveDutyFor(dData);
+        return { dKey, dData, dDuty };
+      });
+      const dutyRows: string[][] = [
+        ['香海正覺蓮社佛教正覺蓮社學校'],
+        [`${displayEventTitle} - 小息及午膳當值表`],
+        [
+          '時段',
+          '時間',
+          '崗位',
+          ...chunkMeta.map(
+            ({ dKey, dData, dDuty }) =>
+              `${dKey} ${dData.eventDate} (${WEEKDAY_NAMES[dDuty.weekday] || ''})`
+          ),
+        ],
+      ];
+      DUTY_SLOTS.forEach((slotMeta) => {
+        slotMeta.posts.forEach((post) => {
+          const row = [slotMeta.label, slotMeta.time, post];
+          chunkMeta.forEach(({ dDuty }) => {
+            const entries = dDuty.slots[slotMeta.key]?.[post] || [];
+            const formatted = entries
+              .map((e) => {
+                const r = resolveDutyEntryToTeacher(
+                  e,
+                  staffingState.teacherList,
+                  staffingState.teacherDetails
+                );
+                return `${r.prefix}${r.shortName}`;
+              })
+              .join('、');
+            row.push(formatted);
+          });
+          dutyRows.push(row);
+        });
+      });
+      const wsDuty = XLSX.utils.aoa_to_sheet(dutyRows);
+      const sheetName =
+        allDayKeys.length > 5
+          ? `小息當值表_${Math.floor(start / 5) + 1}`
+          : '小息當值表';
+      XLSX.utils.book_append_sheet(wb, wsDuty, sheetName);
+    }
+
+    XLSX.writeFile(wb, `${displayEventTitle || '活動課表'}_全期.xlsx`);
   };
 
   const toggleExcludedTeacher = (t: string) => {
@@ -752,10 +843,427 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
     });
   };
 
+  // Option 1 + Plan A: Thick outer perimeter around contiguous same-activity blocks (across classes & periods), thin light gridlines inside
+  const getCellPerimeterStyle = (
+    dData: ActivityDayData,
+    classes: string[],
+    cIdx: number,
+    p: number
+  ): React.CSSProperties => {
+    const getAct = (ci: number, period: number): string => {
+      if (ci < 0 || ci >= classes.length || period < 1 || period > config.periodsCount) {
+        return '';
+      }
+      return dData.cells[`${classes[ci]}_${period}`]?.act?.trim() || '';
+    };
+
+    const act = getAct(cIdx, p);
+    if (!act) return {};
+
+    const sameUp = getAct(cIdx, p - 1) === act;
+    const sameDown = getAct(cIdx, p + 1) === act;
+    const sameLeft = getAct(cIdx - 1, p) === act;
+    const sameRight = getAct(cIdx + 1, p) === act;
+    const isInContiguousBlock = sameUp || sameDown || sameLeft || sameRight;
+
+    if (!isInContiguousBlock) return {};
+
+    const thick = '2.5px solid #0f172a';
+    const thin = '1px solid #e2e8f0';
+    return {
+      borderTop: sameUp ? thin : thick,
+      borderBottom: sameDown ? thin : thick,
+      borderLeft: sameLeft ? thin : thick,
+      borderRight: sameRight ? thin : thick,
+    };
+  };
+
+  const renderDaySection = (
+    dayKey: string,
+    interactive: boolean,
+    isFirstDay: boolean
+  ) => {
+    const dData = getDayDataFor(dayKey);
+    const dDuty = getEffectiveDutyFor(dData);
+    const dayBanner = `${dayKey} • ${dData.eventDate}（${WEEKDAY_NAMES[dDuty.weekday] || ''}）`;
+
+    return (
+      <div
+        key={dayKey}
+        className={!isFirstDay && !interactive ? 'print-break-before' : ''}
+      >
+        <table className="w-full border-collapse">
+          <thead>
+            <tr>
+              <th className="p-0 font-normal">
+                <div className="text-center mb-5 pb-3 border-b border-slate-300">
+                  {interactive && (
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full mb-2 print:hidden">
+                      <Grid size={13} />
+                      棋盤式課表預覽（點擊任一方格即可修改 • 連續同活動已加粗外框）
+                    </div>
+                  )}
+                  <div className="text-xl font-black text-slate-900 tracking-wide">
+                    香海正覺蓮社佛教正覺蓮社學校
+                  </div>
+                  <div className="text-2xl font-black text-slate-800 mt-0.5">
+                    {displayEventTitle}
+                  </div>
+                  <div className="text-sm text-slate-600 font-bold mt-1">
+                    {dayBanner}
+                  </div>
+                </div>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td className="p-0">
+                <div className="space-y-6">
+                  {STAFFING_LEVELS.filter((g) =>
+                    config.selectedGrades.includes(g)
+                  ).map((grade) => {
+                    const classes = getClassesForConfig(config, grade);
+                    if (classes.length === 0) return null;
+
+                    return (
+                      <div key={grade} className="print-avoid-break">
+                        <div className="bg-slate-800 text-white px-4 py-1.5 rounded-t-xl font-bold text-sm flex items-center justify-between">
+                          <span>{grade} 年級棋盤課表</span>
+                          <span className="text-xs opacity-75">
+                            {classes.length} 班
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto border border-t-0 border-slate-300 rounded-b-xl print:overflow-visible">
+                          <table className="w-full border-collapse table-fixed min-w-[600px] print:min-w-0">
+                            <thead>
+                              <tr className="bg-slate-100 border-b border-slate-300">
+                                <th className="w-20 p-2 text-xs font-bold text-slate-600 border-r border-slate-300 text-center">
+                                  節次
+                                </th>
+                                {classes.map((cls) => (
+                                  <th
+                                    key={cls}
+                                    className="p-2 text-xs font-black text-slate-800 border-r last:border-r-0 border-slate-300 text-center"
+                                  >
+                                    {cls}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {Array.from(
+                                { length: config.periodsCount },
+                                (_, i) => i + 1
+                              ).map((p) => (
+                                <React.Fragment key={p}>
+                                  {dData.recessBeforePeriods.includes(p) && (
+                                    <tr className="bg-slate-200/80 border-b border-slate-300">
+                                      <td className="p-1 text-center text-[11px] font-bold text-slate-600 border-r border-slate-300">
+                                        小息
+                                      </td>
+                                      <td
+                                        colSpan={classes.length}
+                                        className="p-1 text-center text-[11px] font-bold tracking-[0.25em] text-slate-600"
+                                      >
+                                        RECESS
+                                      </td>
+                                    </tr>
+                                  )}
+                                  <tr className="border-b last:border-b-0 border-slate-200">
+                                    <td className="p-2 text-center text-xs font-bold text-slate-600 bg-slate-50 border-r border-slate-300">
+                                      第 {p} 節
+                                    </td>
+                                    {classes.map((cls, cIdx) => {
+                                      const cell = dData.cells[`${cls}_${p}`];
+                                      const perimeterStyle =
+                                        getCellPerimeterStyle(
+                                          dData,
+                                          classes,
+                                          cIdx,
+                                          p
+                                        );
+                                      return (
+                                        <td
+                                          key={cls}
+                                          style={perimeterStyle}
+                                          onClick={
+                                            interactive
+                                              ? () => handleOpenCellModal(cls, p)
+                                              : undefined
+                                          }
+                                          className={`p-1.5 border border-slate-200 h-20 align-middle text-center ${
+                                            interactive
+                                              ? 'cursor-pointer hover:bg-amber-50/70 transition-colors'
+                                              : ''
+                                          }`}
+                                        >
+                                          {cell ? (
+                                            <div className="flex flex-col items-center justify-center gap-0.5 h-full">
+                                              {cell.loc && (
+                                                <span className="text-[10px] text-slate-400 flex items-center gap-0.5">
+                                                  <MapPin size={9} />
+                                                  {cell.loc}
+                                                </span>
+                                              )}
+                                              <span className="text-xs font-bold text-slate-800 line-clamp-2 leading-tight">
+                                                {cell.act}
+                                              </span>
+                                              <span
+                                                className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-dashed border-indigo-200 px-1.5 py-0.5 rounded mt-0.5 print:border-0 print:bg-transparent print:text-slate-900"
+                                                title={cell.teachers.join('、')}
+                                              >
+                                                {cell.teachers.length > 0
+                                                  ? cell.teachers
+                                                      .map((t) =>
+                                                        getTeacherShortName(
+                                                          t,
+                                                          staffingState.teacherDetails
+                                                        )
+                                                      )
+                                                      .join('、')
+                                                  : interactive
+                                                  ? '+ 老師'
+                                                  : ''}
+                                              </span>
+                                            </div>
+                                          ) : interactive ? (
+                                            <span className="text-[10px] text-slate-300 hover:text-indigo-400">
+                                              + 設定
+                                            </span>
+                                          ) : null}
+                                        </td>
+                                      );
+                                    })}
+                                  </tr>
+                                </React.Fragment>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
+  // Horizontal Multi-Day Duty Tables (max 5 days per table, matching school PDF layout)
+  const renderHorizontalDutyTables = (interactive: boolean) => {
+    const chunks: string[][] = [];
+    for (let i = 0; i < allDayKeys.length; i += 5) {
+      chunks.push(allDayKeys.slice(i, i + 5));
+    }
+
+    return chunks.map((chunk, chunkIdx) => {
+      const chunkData = chunk.map((dKey) => {
+        const dData = getDayDataFor(dKey);
+        const dDuty = getEffectiveDutyFor(dData);
+        const dCounts = getDailyLessonCountsFor(dKey, dData);
+        return { dKey, dData, dDuty, dCounts };
+      });
+      const rangeTitle =
+        chunk.length > 1
+          ? `${chunk[0]} – ${chunk[chunk.length - 1]}`
+          : chunk[0];
+
+      return (
+        <div
+          key={chunkIdx}
+          className="print-break-before print-avoid-break pt-4"
+        >
+          {!interactive && (
+            <div className="text-center mb-4 pb-2 border-b border-slate-300">
+              <div className="text-xl font-black text-slate-900 tracking-wide">
+                香海正覺蓮社佛教正覺蓮社學校
+              </div>
+              <div className="text-xl font-black text-slate-800 mt-0.5">
+                {displayEventTitle} — 小息及午膳當值表
+              </div>
+              <div className="text-xs text-slate-600 font-bold mt-0.5">
+                {rangeTitle}
+              </div>
+            </div>
+          )}
+          <div className="bg-slate-800 text-white px-4 py-2 rounded-t-xl font-bold text-sm flex items-center justify-between">
+            <span>
+              小息及午膳當值表（{rangeTitle}
+              {chunks.length > 1 ? ` • 表 ${chunkIdx + 1}/${chunks.length}` : ''}）
+            </span>
+            {interactive && (
+              <button
+                type="button"
+                onClick={() => setShowDutyModal(true)}
+                className="text-[11px] bg-amber-500 hover:bg-amber-600 text-white px-2.5 py-0.5 rounded font-bold print:hidden"
+              >
+                編輯 {activeDay} 當值表
+              </button>
+            )}
+          </div>
+          <div className="overflow-x-auto border border-t-0 border-slate-300 rounded-b-xl print:overflow-visible">
+            <table className="w-full border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-100 border-b border-slate-300">
+                  <th className="w-24 p-2 border-r border-slate-300 text-center font-bold text-slate-700">
+                    時段
+                  </th>
+                  <th className="w-24 p-2 border-r border-slate-300 text-center font-bold text-slate-700">
+                    崗位
+                  </th>
+                  {chunkData.map(({ dKey, dData, dDuty }) => (
+                    <th
+                      key={dKey}
+                      className="p-2 border-r last:border-r-0 border-slate-300 text-center font-bold text-slate-800"
+                    >
+                      <div>
+                        {dKey}（{WEEKDAY_NAMES[dDuty.weekday] || ''}）
+                      </div>
+                      <div className="text-[10px] font-medium text-slate-500">
+                        {dData.eventDate}
+                      </div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {DUTY_SLOTS.map((slotMeta) => (
+                  <React.Fragment key={slotMeta.key}>
+                    {slotMeta.posts.map((post, idx) => (
+                      <tr
+                        key={`${slotMeta.key}_${post}`}
+                        className="border-b border-slate-200"
+                      >
+                        {idx === 0 && (
+                          <td
+                            rowSpan={slotMeta.posts.length}
+                            className="p-2 border-r border-slate-300 text-center font-bold text-slate-800 bg-slate-50 align-middle"
+                          >
+                            <div>{slotMeta.label}</div>
+                            <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                              {slotMeta.time}
+                            </div>
+                          </td>
+                        )}
+                        <td className="p-1.5 border-r border-slate-300 text-center font-bold text-slate-600">
+                          {post}
+                        </td>
+                        {chunkData.map(({ dKey, dDuty, dCounts }) => {
+                          const entries = dDuty.slots[slotMeta.key]?.[post] || [];
+                          return (
+                            <td
+                              key={dKey}
+                              className="p-1.5 border-r last:border-r-0 border-slate-200 text-center"
+                            >
+                              <div className="flex flex-wrap justify-center gap-1.5">
+                                {entries.length > 0 ? (
+                                  entries.map((entry, eIdx) => {
+                                    const resolved = resolveDutyEntryToTeacher(
+                                      entry,
+                                      staffingState.teacherList,
+                                      staffingState.teacherDetails
+                                    );
+                                    const lessons = resolved.fullName
+                                      ? dCounts[resolved.fullName] || 0
+                                      : 0;
+                                    const isExcluded = Boolean(
+                                      resolved.fullName &&
+                                        staffingState.excludedTeachers.includes(
+                                          resolved.fullName
+                                        )
+                                    );
+                                    const isAlert =
+                                      isExcluded ||
+                                      lessons >= dDuty.overloadThreshold;
+                                    return (
+                                      <span
+                                        key={eIdx}
+                                        title={
+                                          resolved.fullName
+                                            ? `${resolved.fullName}（${dKey} ${lessons} 節）`
+                                            : entry
+                                        }
+                                        className={`px-1.5 py-0.5 rounded font-bold ${
+                                          interactive && isAlert
+                                            ? 'bg-red-100 text-red-700 border border-red-300'
+                                            : 'text-slate-800'
+                                        }`}
+                                      >
+                                        {resolved.prefix}
+                                        {resolved.shortName}
+                                      </span>
+                                    );
+                                  })
+                                ) : (
+                                  <span className="text-slate-300">-</span>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                    {slotMeta.remark && (
+                      <tr className="bg-slate-50 border-b border-slate-300">
+                        <td
+                          colSpan={2 + chunkData.length}
+                          className="px-3 py-1 text-[10px] text-slate-600"
+                        >
+                          <span className="font-bold">備註：</span>
+                          {slotMeta.remark}
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      );
+    });
+  };
+
   return (
     <div className="h-full flex flex-col bg-slate-50 overflow-hidden print:h-auto print:overflow-visible print:block print:bg-white">
-      {/* Top Toolbar */}
-      <div className="bg-white border-b px-4 py-2.5 flex flex-wrap justify-between items-center gap-3 shadow-sm z-20 print:hidden">
+      {/* Row 1: Full-Term Unified Actions (Above Collapse Toolbar) */}
+      <div className="bg-indigo-50/80 border-b border-indigo-100 px-4 py-2 flex flex-wrap justify-between items-center gap-2 z-20 print:hidden">
+        <div className="text-xs font-black text-indigo-900 flex items-center gap-2">
+          <Calendar size={15} className="text-indigo-600" />
+          <span>全期操作（Day 1 – Day {config.daysCount} 全部天數）</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleSyncAllDaysFromStaffingAndVenue}
+            className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm"
+            title="將全期所有天數的人手分配與地點分配一次過同步至整合課表"
+          >
+            <RefreshCw size={14} />
+            同步全期人手／地點
+          </button>
+          <button
+            onClick={handleExportAllDaysExcel}
+            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm"
+          >
+            <Download size={14} />
+            匯出全期 Excel
+          </button>
+          <button
+            onClick={() => window.print()}
+            className="px-3 py-1.5 bg-slate-800 hover:bg-black text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm"
+          >
+            <Printer size={14} />
+            列印全期課表
+          </button>
+        </div>
+      </div>
+
+      {/* Row 2: Workbench Toggle & Single-Day Editing Controls */}
+      <div className="bg-white border-b px-4 py-2 flex flex-wrap justify-between items-center gap-3 shadow-sm z-20 print:hidden">
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -767,32 +1275,20 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
             <span>{showWorkbench ? '收起工具欄' : '展開工具欄'}</span>
           </button>
           <div className="flex bg-slate-100 p-0.5 rounded-lg">
-            {Array.from({ length: config.daysCount }, (_, i) => `Day ${i + 1}`).map(
-              (d) => (
-                <button
-                  key={d}
-                  onClick={() => setActiveDay(d)}
-                  className={`px-3 py-1 text-xs font-bold rounded-md transition-all ${
-                    activeDay === d
-                      ? 'bg-white shadow text-indigo-600'
-                      : 'text-slate-500 hover:text-slate-700'
-                  }`}
-                >
-                  {d}
-                </button>
-              )
-            )}
+            {allDayKeys.map((d) => (
+              <button
+                key={d}
+                onClick={() => setActiveDay(d)}
+                className={`px-3 py-1 text-xs font-bold rounded-md transition-all ${
+                  activeDay === d
+                    ? 'bg-white shadow text-indigo-600'
+                    : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                {d}
+              </button>
+            ))}
           </div>
-
-          <input
-            type="text"
-            value={dayData.eventName}
-            onChange={(e) =>
-              updateDayData((p) => ({ ...p, eventName: e.target.value }))
-            }
-            placeholder="活動總名稱（例：全方位學習日）"
-            className="border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-800 w-44 focus:border-indigo-500 outline-none"
-          />
 
           <input
             type="text"
@@ -805,37 +1301,14 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={handleSyncFromStaffingAndVenue}
-            className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm"
-            title="將人手分配與地點分配的結果直接帶入棋盤式課表"
-          >
-            <RefreshCw size={14} />
-            同步人手／地點
-          </button>
-          <button
-            onClick={handleExportExcel}
-            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm"
-          >
-            <Download size={14} />
-            匯出 Excel
-          </button>
-          <button
-            onClick={() => window.print()}
-            className="px-3 py-1.5 bg-slate-800 hover:bg-black text-white rounded-lg text-xs font-bold flex items-center gap-1.5"
-          >
-            <Printer size={14} />
-            列印
-          </button>
-          <button
-            onClick={handleClearDay}
-            className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg"
-            title="清空本日課表"
-          >
-            <Trash2 size={16} />
-          </button>
-        </div>
+        <button
+          onClick={handleClearDay}
+          className="px-2.5 py-1.5 text-red-600 hover:bg-red-50 rounded-lg text-xs font-bold flex items-center gap-1"
+          title="清空本日課表"
+        >
+          <Trash2 size={14} />
+          <span>清空 {activeDay}</span>
+        </button>
       </div>
 
       {/* Main Content */}
@@ -1168,273 +1641,52 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
         </div>
         )}
 
-        {/* Right Chessboard Preview */}
+        {/* Right Chessboard Preview (Screen: activeDay interactive; Print: ALL Days + Duty Tables + Final Signature) */}
         <div className="flex-1 overflow-auto p-6 bg-slate-100/60 print:p-0 print:bg-white print:overflow-visible print:block">
-          <div className="w-full max-w-[1600px] mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 p-6 print:max-w-none print:p-2 print:border-0 print:shadow-none">
-            <div className="text-center mb-6 pb-4 border-b">
-              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full mb-2 print:hidden">
-                <Grid size={13} />
-                棋盤式課表預覽（點擊任一方格即可修改 • 教師以簡稱顯示）
-              </div>
-              <h1 className="text-xl font-black text-slate-900 tracking-wide">
-                香海正覺蓮社佛教正覺蓮社學校
-              </h1>
-              <h2 className="text-2xl font-black text-slate-800 mt-1">
-                {displayEventTitle}
-              </h2>
-              <p className="text-sm text-slate-500 font-medium mt-1">
-                {activeDay} • {dayData.eventDate}（{WEEKDAY_NAMES[effectiveDuty.weekday] || ''}）
-              </p>
-            </div>
-
-            <div className="space-y-8">
-              {STAFFING_LEVELS.filter((g) =>
-                config.selectedGrades.includes(g)
-              ).map((grade) => {
-                const classes = getClassesForConfig(config, grade);
-                if (classes.length === 0) return null;
-
-                return (
-                  <div key={grade} className="break-inside-avoid">
-                    <div className="bg-slate-800 text-white px-4 py-2 rounded-t-xl font-bold text-sm flex items-center justify-between">
-                      <span>{grade} 年級棋盤課表</span>
-                      <span className="text-xs opacity-75">
-                        {classes.length} 班
-                      </span>
-                    </div>
-                    <div className="overflow-x-auto border border-t-0 border-slate-300 rounded-b-xl">
-                      <table className="w-full border-collapse table-fixed min-w-[600px]">
-                        <thead>
-                          <tr className="bg-slate-100 border-b border-slate-300">
-                            <th className="w-20 p-2 text-xs font-bold text-slate-600 border-r border-slate-300 text-center">
-                              節次
-                            </th>
-                            {classes.map((cls) => (
-                              <th
-                                key={cls}
-                                className="p-2 text-xs font-black text-slate-800 border-r last:border-r-0 border-slate-300 text-center"
-                              >
-                                {cls}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {Array.from(
-                            { length: config.periodsCount },
-                            (_, i) => i + 1
-                          ).map((p) => (
-                            <React.Fragment key={p}>
-                              {dayData.recessBeforePeriods.includes(p) && (
-                                <tr className="bg-slate-200/80 border-b border-slate-300">
-                                  <td className="p-1.5 text-center text-[11px] font-bold text-slate-600 border-r border-slate-300">
-                                    小息
-                                  </td>
-                                  <td
-                                    colSpan={classes.length}
-                                    className="p-1.5 text-center text-[11px] font-bold tracking-[0.25em] text-slate-600"
-                                  >
-                                    RECESS
-                                  </td>
-                                </tr>
-                              )}
-                              <tr className="border-b last:border-b-0 border-slate-200">
-                                <td className="p-2 text-center text-xs font-bold text-slate-600 bg-slate-50 border-r border-slate-300">
-                                  第 {p} 節
-                                </td>
-                                {classes.map((cls) => {
-                                  const cell = dayData.cells[`${cls}_${p}`];
-                                  return (
-                                    <td
-                                      key={cls}
-                                      onClick={() => handleOpenCellModal(cls, p)}
-                                      className="p-1.5 border-r last:border-r-0 border-slate-200 h-20 align-middle text-center cursor-pointer hover:bg-amber-50/70 transition-colors"
-                                    >
-                                      {cell ? (
-                                        <div className="flex flex-col items-center justify-center gap-0.5 h-full">
-                                          {cell.loc && (
-                                            <span className="text-[10px] text-slate-400 flex items-center gap-0.5">
-                                              <MapPin size={9} />
-                                              {cell.loc}
-                                            </span>
-                                          )}
-                                          <span className="text-xs font-bold text-slate-800 line-clamp-2 leading-tight">
-                                            {cell.act}
-                                          </span>
-                                          <span
-                                            className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-dashed border-indigo-200 px-1.5 py-0.5 rounded mt-0.5 print:border-0 print:bg-transparent print:text-slate-900"
-                                            title={cell.teachers.join('、')}
-                                          >
-                                            {cell.teachers.length > 0
-                                              ? cell.teachers
-                                                  .map((t) =>
-                                                    getTeacherShortName(
-                                                      t,
-                                                      staffingState.teacherDetails
-                                                    )
-                                                  )
-                                                  .join('、')
-                                              : '+ 老師'}
-                                          </span>
-                                        </div>
-                                      ) : (
-                                        <span className="text-[10px] text-slate-300 hover:text-indigo-400">
-                                          + 設定
-                                        </span>
-                                      )}
-                                    </td>
-                                  );
-                                })}
-                              </tr>
-                            </React.Fragment>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                );
-              })}
-
-              {/* Separate Recess & Lunch Duty Table (另表書寫) */}
-              <div className="print-break-before print-avoid-break pt-4">
-                <div className="bg-slate-800 text-white px-4 py-2 rounded-t-xl font-bold text-sm flex items-center justify-between">
-                  <span>
-                    小息及午膳當值表（{WEEKDAY_NAMES[effectiveDuty.weekday] || '星期一'} • {dayData.eventDate}）
+          {/* Screen Interactive View */}
+          <div className="w-full max-w-[1600px] mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-8 print:hidden">
+            {renderDaySection(activeDay, true, true)}
+            {renderHorizontalDutyTables(true)}
+            <div className="pt-6 border-t border-slate-200 flex flex-col items-end">
+              <div className="w-72 space-y-4">
+                <div className="flex items-end gap-3">
+                  <span className="text-sm font-bold text-slate-900 whitespace-nowrap">
+                    校長簽署：
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowDutyModal(true)}
-                    className="text-[11px] bg-amber-500 hover:bg-amber-600 text-white px-2.5 py-0.5 rounded font-bold print:hidden"
-                  >
-                    編輯當值表
-                  </button>
+                  <div className="flex-1 h-16 border-2 border-slate-700 rounded-md bg-white" />
                 </div>
-                <div className="overflow-x-auto border border-t-0 border-slate-300 rounded-b-xl">
-                  <table className="w-full border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-100 border-b border-slate-300">
-                        <th className="w-28 p-2 border-r border-slate-300 text-center font-bold text-slate-700">
-                          時段
-                        </th>
-                        <th className="w-28 p-2 border-r border-slate-300 text-center font-bold text-slate-700">
-                          崗位
-                        </th>
-                        <th className="p-2 text-center font-bold text-slate-700">
-                          當值教師（簡稱）
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {DUTY_SLOTS.map((slotMeta) => (
-                        <React.Fragment key={slotMeta.key}>
-                          {slotMeta.posts.map((post, idx) => {
-                            const entries =
-                              effectiveDuty.slots[slotMeta.key]?.[post] || [];
-                            return (
-                              <tr
-                                key={`${slotMeta.key}_${post}`}
-                                className="border-b border-slate-200"
-                              >
-                                {idx === 0 && (
-                                  <td
-                                    rowSpan={slotMeta.posts.length}
-                                    className="p-2 border-r border-slate-300 text-center font-bold text-slate-800 bg-slate-50 align-middle"
-                                  >
-                                    <div>{slotMeta.label}</div>
-                                    <div className="text-[10px] font-mono text-slate-500 mt-0.5">
-                                      {slotMeta.time}
-                                    </div>
-                                  </td>
-                                )}
-                                <td className="p-1.5 border-r border-slate-300 text-center font-bold text-slate-600">
-                                  {post}
-                                </td>
-                                <td className="p-1.5 text-center">
-                                  <div className="flex flex-wrap justify-center gap-2">
-                                    {entries.length > 0 ? (
-                                      entries.map((entry, eIdx) => {
-                                        const resolved =
-                                          resolveDutyEntryToTeacher(
-                                            entry,
-                                            staffingState.teacherList,
-                                            staffingState.teacherDetails
-                                          );
-                                        const lessons = resolved.fullName
-                                          ? dailyLessonCounts[
-                                              resolved.fullName
-                                            ] || 0
-                                          : 0;
-                                        const isExcluded = Boolean(
-                                          resolved.fullName &&
-                                            staffingState.excludedTeachers.includes(
-                                              resolved.fullName
-                                            )
-                                        );
-                                        const isAlert =
-                                          isExcluded ||
-                                          lessons >=
-                                            effectiveDuty.overloadThreshold;
-                                        return (
-                                          <span
-                                            key={eIdx}
-                                            title={
-                                              resolved.fullName
-                                                ? `${resolved.fullName}（當日 ${lessons} 節）`
-                                                : entry
-                                            }
-                                            className={`px-2 py-0.5 rounded font-bold ${
-                                              isAlert
-                                                ? 'bg-red-100 text-red-700 border border-red-300 print:bg-transparent print:text-slate-900 print:border-0'
-                                                : 'text-slate-800'
-                                            }`}
-                                          >
-                                            {resolved.prefix}
-                                            {resolved.shortName}
-                                          </span>
-                                        );
-                                      })
-                                    ) : (
-                                      <span className="text-slate-300">-</span>
-                                    )}
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                          {slotMeta.remark && (
-                            <tr className="bg-slate-50 border-b border-slate-300">
-                              <td
-                                colSpan={3}
-                                className="px-3 py-1 text-[10px] text-slate-600"
-                              >
-                                <span className="font-bold">備註：</span>
-                                {slotMeta.remark}
-                              </td>
-                            </tr>
-                          )}
-                        </React.Fragment>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="flex items-end gap-3">
+                  <span className="text-sm font-bold text-slate-900 whitespace-nowrap tracking-[0.5em]">
+                    日期：
+                  </span>
+                  <div className="flex-1 border-b-2 border-slate-800 pb-1 text-center text-sm text-slate-800">
+                    &nbsp;
+                  </div>
                 </div>
               </div>
+            </div>
+          </div>
 
-              {/* Last Page Bottom-Right Principal Signature Box & Date */}
-              <div className="pt-8 mt-8 border-t border-slate-200 flex flex-col items-end print-avoid-break">
-                <div className="w-72 space-y-5">
-                  <div className="flex items-end gap-3">
-                    <span className="text-sm font-bold text-slate-900 whitespace-nowrap">
-                      校長簽署：
-                    </span>
-                    <div className="flex-1 h-16 border-2 border-slate-700 rounded-md bg-white" />
-                  </div>
-                  <div className="flex items-end gap-3">
-                    <span className="text-sm font-bold text-slate-900 whitespace-nowrap tracking-[0.5em]">
-                      日期：
-                    </span>
-                    <div className="flex-1 border-b-2 border-slate-800 pb-1 text-center text-sm text-slate-800">
-                      &nbsp;
-                    </div>
+          {/* Print-Only All-Days View (Prints Day 1..Day N, then 5-day Duty Tables, then Principal Signature on Last Page) */}
+          <div className="hidden print:block w-full bg-white p-2 space-y-6">
+            {allDayKeys.map((dKey, idx) =>
+              renderDaySection(dKey, false, idx === 0)
+            )}
+            {renderHorizontalDutyTables(false)}
+            <div className="pt-8 mt-8 border-t border-slate-200 flex flex-col items-end print-avoid-break">
+              <div className="w-72 space-y-5">
+                <div className="flex items-end gap-3">
+                  <span className="text-sm font-bold text-slate-900 whitespace-nowrap">
+                    校長簽署：
+                  </span>
+                  <div className="flex-1 h-16 border-2 border-slate-700 rounded-md bg-white" />
+                </div>
+                <div className="flex items-end gap-3">
+                  <span className="text-sm font-bold text-slate-900 whitespace-nowrap tracking-[0.5em]">
+                    日期：
+                  </span>
+                  <div className="flex-1 border-b-2 border-slate-800 pb-1 text-center text-sm text-slate-800">
+                    &nbsp;
                   </div>
                 </div>
               </div>
