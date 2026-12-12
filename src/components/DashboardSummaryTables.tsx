@@ -8,6 +8,7 @@ import {
   DUTY_SLOTS,
   getClassesForConfig,
   getWeekdayFromDate,
+  getActualWeekdayLabel,
   createDefaultDutySchedule,
   getTeacherShortName,
   resolveDutyEntryToTeacher,
@@ -142,8 +143,8 @@ export const DashboardSummaryTables: React.FC<DashboardSummaryTablesProps> = ({
 
         {allDayKeys.map((dayKey) => {
           const dData = getDayDataFor(dayKey);
-          const dDuty = getEffectiveDutyFor(dData);
-          const dayBanner = `${dayKey} • ${dData.eventDate}（${WEEKDAY_NAMES[dDuty.weekday] || ''}）`;
+          const actualWeekday = getActualWeekdayLabel(dData.eventDate);
+          const dayBanner = `${dayKey} • ${dData.eventDate}${actualWeekday ? `（${actualWeekday}）` : ''}`;
 
           return (
             <div key={dayKey} className="space-y-4">
@@ -323,19 +324,22 @@ export const DashboardSummaryTables: React.FC<DashboardSummaryTablesProps> = ({
                       <th className="w-24 p-2 border-r border-slate-300 text-center font-bold text-slate-700">
                         崗位
                       </th>
-                      {chunkData.map(({ dKey, dData, dDuty }) => (
+                      {chunkData.map(({ dKey, dData }) => {
+                        const actualWeekday = getActualWeekdayLabel(dData.eventDate);
+                        return (
                         <th
                           key={dKey}
                           className="p-2 border-r last:border-r-0 border-slate-300 text-center font-bold text-slate-800"
                         >
                           <div>
-                            {dKey}（{WEEKDAY_NAMES[dDuty.weekday] || ''}）
+                            {dKey}{actualWeekday ? `（${actualWeekday}）` : ''}
                           </div>
                           <div className="text-[10px] font-medium text-slate-500">
                             {dData.eventDate}
                           </div>
                         </th>
-                      ))}
+                        );
+                      })}
                     </tr>
                   </thead>
                   <tbody>

@@ -286,6 +286,18 @@ export function getWeekdayFromDate(dateStr: string): number {
   }
 }
 
+export function getActualWeekdayLabel(dateStr: string): string {
+  const labels = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+  try {
+    const match = dateStr.match(/\d{4}-\d{2}-\d{2}/);
+    const d = new Date(match ? match[0] : dateStr);
+    if (isNaN(d.getTime())) return '';
+    return labels[d.getDay()] || '';
+  } catch {
+    return '';
+  }
+}
+
 export function createDefaultDutySchedule(weekday: number, overloadThreshold = 5): DayDutySchedule {
   const safeDay = weekday >= 1 && weekday <= 5 ? weekday : 1;
   return {

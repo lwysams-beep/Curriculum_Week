@@ -30,6 +30,7 @@ import {
   getClassesForConfig,
   getEffectiveVenues,
   getWeekdayFromDate,
+  getActualWeekdayLabel,
   createDefaultDutySchedule,
   getTeacherShortName,
   resolveDutyEntryToTeacher,
@@ -646,8 +647,8 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
 
     allDayKeys.forEach((dayKey, dayIdx) => {
       const dData = getDayDataFor(dayKey);
-      const dDuty = getEffectiveDutyFor(dData);
-      const dayBanner = `${dayKey} • ${dData.eventDate}（${WEEKDAY_NAMES[dDuty.weekday] || ''}）`;
+      const actualWeekday = getActualWeekdayLabel(dData.eventDate);
+      const dayBanner = `${dayKey} • ${dData.eventDate}${actualWeekday ? `（${actualWeekday}）` : ''}`;
 
       enabledGrades.forEach((grade) => {
         const classes = getClassesForConfig(config, grade);
@@ -706,8 +707,10 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
           '時間',
           '崗位',
           ...chunkMeta.map(
-            ({ dKey, dData, dDuty }) =>
-              `${dKey} ${dData.eventDate} (${WEEKDAY_NAMES[dDuty.weekday] || ''})`
+            ({ dKey, dData }) => {
+              const wd = getActualWeekdayLabel(dData.eventDate);
+              return `${dKey} ${dData.eventDate}${wd ? ` (${wd})` : ''}`;
+            }
           ),
         ],
       ];
@@ -903,8 +906,8 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
     isFirstDay: boolean
   ) => {
     const dData = getDayDataFor(dayKey);
-    const dDuty = getEffectiveDutyFor(dData);
-    const dayBanner = `${dayKey} • ${dData.eventDate}（${WEEKDAY_NAMES[dDuty.weekday] || ''}）`;
+    const actualWeekday = getActualWeekdayLabel(dData.eventDate);
+    const dayBanner = `${dayKey} • ${dData.eventDate}${actualWeekday ? `（${actualWeekday}）` : ''}`;
 
     return (
       <div
@@ -1276,19 +1279,22 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
                   <th className="w-24 p-2 border-r border-slate-300 text-center font-bold text-slate-700">
                     崗位
                   </th>
-                  {chunkData.map(({ dKey, dData, dDuty }) => (
+                  {chunkData.map(({ dKey, dData }) => {
+                    const actualWeekday = getActualWeekdayLabel(dData.eventDate);
+                    return (
                     <th
                       key={dKey}
                       className="p-2 border-r last:border-r-0 border-slate-300 text-center font-bold text-slate-800"
                     >
                       <div>
-                        {dKey}（{WEEKDAY_NAMES[dDuty.weekday] || ''}）
+                        {dKey}{actualWeekday ? `（${actualWeekday}）` : ''}
                       </div>
                       <div className="text-[10px] font-medium text-slate-500">
                         {dData.eventDate}
                       </div>
                     </th>
-                  ))}
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
