@@ -52,6 +52,7 @@ interface SmartAssignModalProps {
     assignOrder: AssignStepId[];
     allowForceFill: boolean;
     dailyCap: number;
+    scope: 'SINGLE_DAY' | 'ALL_DAYS';
   }) => void;
   onClose: () => void;
 }
@@ -86,6 +87,7 @@ export const SmartAssignModal: React.FC<SmartAssignModalProps> = ({
       : ['class_head', 'subject_teacher', 'cross_fill']
   );
   const [allowForceFill, setAllowForceFill] = useState(true);
+  const [scope, setScope] = useState<'SINGLE_DAY' | 'ALL_DAYS'>('SINGLE_DAY');
   const [dragIndex, setDragIndex] = useState<number | null>(null);
 
   const teacherCount = availableTeachers.length;
@@ -155,6 +157,40 @@ export const SmartAssignModal: React.FC<SmartAssignModalProps> = ({
         </div>
 
         <div className="p-5 overflow-y-auto space-y-5">
+          {/* 0. Scope Selector: Single Day vs Full Multi-Day Optimization */}
+          <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-black text-indigo-900">編配範圍</span>
+              <span className="text-[10px] font-bold text-indigo-600">
+                多輪試排(36次) + 2–4人連鎖調位 + 平均優先
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setScope('SINGLE_DAY')}
+                className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all ${
+                  scope === 'SINGLE_DAY'
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                    : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                只編配本日（{activeDay}）
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope('ALL_DAYS')}
+                className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all ${
+                  scope === 'ALL_DAYS'
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                    : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                一次過優化全期（Day 1–Day {daysCount}）
+              </button>
+            </div>
+          </div>
+
           {/* 1. Average Summary Cards */}
           <div className="grid grid-cols-3 gap-3">
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center">
@@ -429,6 +465,7 @@ export const SmartAssignModal: React.FC<SmartAssignModalProps> = ({
                 assignOrder: order,
                 allowForceFill,
                 dailyCap,
+                scope,
               })
             }
             className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm"

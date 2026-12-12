@@ -102,6 +102,7 @@ import { ActivityDaySystem } from './components/ActivityDaySystem';
 import { SmartAssignModal, AssignStepId } from './components/SmartAssignModal';
 import { VenueEditorModal } from './components/VenueEditorModal';
 import { DashboardSummaryTables } from './components/DashboardSummaryTables';
+import { runOptimizedSmartAssign, AssignScope } from './smartAssignSolver';
 
 // ==========================================
 // SECTION 0: SAFETY & CONFIG
@@ -1074,6 +1075,7 @@ const StaffingSystem = ({
   onOpenClassSettings,
   onPullFromActivityBoard,
   hasActivityBoardTeachers,
+  onNotify,
 }: {
   config: SysConfig;
   activeDay: string;
@@ -1084,6 +1086,7 @@ const StaffingSystem = ({
   onOpenClassSettings: () => void;
   onPullFromActivityBoard: () => void;
   hasActivityBoardTeachers: boolean;
+  onNotify: (msg: string) => void;
 }) => {
   const [showConfig, setShowConfig] = useState(true);
   const [showStatsModal, setShowStatsModal] = useState(false);
@@ -1562,6 +1565,7 @@ const StaffingSystem = ({
     assignOrder: chosenOrder,
     allowForceFill,
     dailyCap,
+    scope,
   }: {
     assignMode: 'AVERAGE' | 'JOB_BASED';
     jobTargets: Record<string, number>;
@@ -1569,8 +1573,28 @@ const StaffingSystem = ({
     assignOrder: AssignStepId[];
     allowForceFill: boolean;
     dailyCap: number;
+    scope: AssignScope;
   }) => {
     saveHistory();
+
+    const { availableTeachers } = smartAssignMetrics;
+
+    const result = runOptimizedSmartAssign({
+      config,
+      activeDay,
+      scope,
+      schedule,
+      availableTeachers,
+      teacherDetails,
+      classTeacherInfo,
+      defaultCapacity,
+      assignMode: chosenMode,
+      jobTargets: chosenTargets,
+      jobLimitScope: chosenScope,
+      assignOrder: chosenOrder,
+      dailyCap,
+      allowForceFill,
+    });
 
     setStaffingState((prev) => ({
       ...prev,
@@ -1578,198 +1602,17 @@ const StaffingSystem = ({
       jobTargets: chosenTargets,
       jobLimitScope: chosenScope,
       assignOrder: chosenOrder,
+      schedule: result.schedule,
     }));
 
-    const { availableTeachers, totalDailyCapacity, totalGlobalCapacity } = smartAssignMetrics;
-    const totalTeachers = availableTeachers.length;
-    const globalBaselineLoad = Math.ceil(totalGlobalCapacity / (totalTeachers || 1));
-
-    let vpCount = 0;
-    let dirCount = 0;
-    availableTeachers.forEach((t: string) => {
-      const job = teacherDetails[t]?.job || '';
-      if (job.includes('副校')) vpCount++;
-      else if (job.includes('主任')) dirCount++;
-    });
-    const regularCount = Math.max(1, totalTeachers - vpCount - dirCount);
-    const vpGlobalCap =
-      chosenScope === 'GLOBAL'
-        ? chosenTargets['副校長'] ?? 0
-        : (chosenTargets['副校長'] ?? 0) * config.daysCount;
-    const dirGlobalCap =
-      chosenScope === 'GLOBAL'
-        ? chosenTargets['主任'] ?? 0
-        : (chosenTargets['主任'] ?? 0) * config.daysCount;
-    const remainingGlobalCap = Math.max(
-      0,
-      totalGlobalCapacity - vpCount * vpGlobalCap - dirCount * dirGlobalCap
-    );
-    const regularGlobalBaseline = Math.max(1, Math.ceil(remainingGlobalCap / regularCount));
-
-    const vpDailyEst =
-      chosenScope === 'DAILY'
-        ? chosenTargets['副校長'] ?? 0
-        : Math.ceil((chosenTargets['副校長'] ?? 0) / Math.max(1, config.daysCount));
-    const dirDailyEst =
-      chosenScope === 'DAILY'
-        ? chosenTargets['主任'] ?? 0
-        : Math.ceil((chosenTargets['主任'] ?? 0) / Math.max(1, config.daysCount));
-    const remainingDailyCap = Math.max(
-      0,
-      totalDailyCapacity - vpCount * vpDailyEst - dirCount * dirDailyEst
-    );
-    const regularDailyBaseline = Math.max(
-      dailyCap,
-      Math.ceil(remainingDailyCap / regularCount)
-    );
-
-    const newSchedule = { ...schedule };
-    const dayAssignments = JSON.parse(JSON.stringify(newSchedule[activeDay] || []));
-
-    const dayLoad: Record<string, number> = {};
-    const globalLoad: Record<string, number> = {};
-    availableTeachers.forEach((t: string) => {
-      dayLoad[t] = 0;
-      globalLoad[t] = 0;
-    });
-
-    Object.keys(newSchedule).forEach((dKey) => {
-      if (dKey === activeDay) return;
-      (newSchedule[dKey] || []).forEach((slot: any) => {
-        slot.teachers.forEach((t: string) => {
-          if (globalLoad[t] !== undefined) globalLoad[t]++;
-        });
-      });
-    });
-
-    dayAssignments.forEach((slot: any) => {
-      slot.teachers.forEach((t: string) => {
-        if (dayLoad[t] !== undefined) {
-          dayLoad[t]++;
-          globalLoad[t]++;
-        }
-      });
-    });
-
-    const excludedSet = new Set(excludedTeachers);
-
-    const isTeacherAvailable = (tName: string, slot: any) => {
-      if (excludedSet.has(tName)) return false;
-      if (slot.teachers.includes(tName)) return false;
-      const isBusy = dayAssignments.some(
-        (s: any) =>
-          s.period === slot.period &&
-          s.classId !== slot.classId &&
-          s.teachers.includes(tName)
-      );
-      return !isBusy;
-    };
-
-    const canAssignUnderLimit = (tName: string) => {
-      if (chosenMode === 'AVERAGE') {
-        return (
-          (dayLoad[tName] || 0) < dailyCap &&
-          (globalLoad[tName] || 0) < globalBaselineLoad
-        );
-      }
-      const job = teacherDetails[tName]?.job || '';
-      if (job.includes('副校')) {
-        const limit = chosenTargets['副校長'] ?? 0;
-        return chosenScope === 'GLOBAL'
-          ? (globalLoad[tName] || 0) < limit && (dayLoad[tName] || 0) < dailyCap
-          : (dayLoad[tName] || 0) < limit;
-      }
-      if (job.includes('主任')) {
-        const limit = chosenTargets['主任'] ?? 0;
-        return chosenScope === 'GLOBAL'
-          ? (globalLoad[tName] || 0) < limit && (dayLoad[tName] || 0) < dailyCap
-          : (dayLoad[tName] || 0) < limit;
-      }
-      return (
-        (dayLoad[tName] || 0) < regularDailyBaseline &&
-        (globalLoad[tName] || 0) < regularGlobalBaseline
-      );
-    };
-
-    const assignTeacher = (t: string, slot: any) => {
-      slot.teachers.push(t);
-      dayLoad[t] = (dayLoad[t] || 0) + 1;
-      globalLoad[t] = (globalLoad[t] || 0) + 1;
-    };
-
-    chosenOrder.forEach((step) => {
-      if (step === 'class_head') {
-        dayAssignments.forEach((slot: any) => {
-          const needed = slot.capacity - slot.teachers.length;
-          if (needed <= 0) return;
-          const classHead = classTeacherInfo[slot.classId]?.head;
-          if (
-            classHead &&
-            isTeacherAvailable(classHead, slot) &&
-            canAssignUnderLimit(classHead)
-          ) {
-            assignTeacher(classHead, slot);
-          }
-        });
-      } else if (step === 'subject_teacher') {
-        dayAssignments.forEach((slot: any) => {
-          const needed = slot.capacity - slot.teachers.length;
-          if (needed <= 0) return;
-          const subjects =
-            classTeacherInfo[slot.classId]?.subjects?.map((s: any) => s.teacher) || [];
-          const availableSubjects = subjects.filter(
-            (t: string) => isTeacherAvailable(t, slot) && canAssignUnderLimit(t)
-          );
-          availableSubjects.sort(
-            (a: string, b: string) => (globalLoad[a] || 0) - (globalLoad[b] || 0)
-          );
-          for (const t of availableSubjects) {
-            if (slot.teachers.length < slot.capacity) assignTeacher(t, slot);
-          }
-        });
-      } else if (step === 'cross_fill') {
-        dayAssignments.forEach((slot: any) => {
-          const needed = slot.capacity - slot.teachers.length;
-          if (needed <= 0) return;
-          const candidates = availableTeachers.filter(
-            (t: string) => canAssignUnderLimit(t) && isTeacherAvailable(t, slot)
-          );
-          candidates.sort((a: string, b: string) => {
-            if ((globalLoad[a] || 0) !== (globalLoad[b] || 0)) {
-              return (globalLoad[a] || 0) - (globalLoad[b] || 0);
-            }
-            return (dayLoad[a] || 0) - (dayLoad[b] || 0);
-          });
-          for (let i = 0; i < needed; i++) {
-            const t = candidates.shift();
-            if (t) assignTeacher(t, slot);
-          }
-        });
-      }
-    });
-
-    if (allowForceFill) {
-      dayAssignments.forEach((slot: any) => {
-        const needed = slot.capacity - slot.teachers.length;
-        if (needed <= 0) return;
-        const candidates = availableTeachers.filter((t: string) =>
-          isTeacherAvailable(t, slot)
-        );
-        candidates.sort((a: string, b: string) => {
-          if ((globalLoad[a] || 0) !== (globalLoad[b] || 0)) {
-            return (globalLoad[a] || 0) - (globalLoad[b] || 0);
-          }
-          return (dayLoad[a] || 0) - (dayLoad[b] || 0);
-        });
-        for (let i = 0; i < needed; i++) {
-          const t = candidates.shift();
-          if (t) assignTeacher(t, slot);
-        }
-      });
-    }
-
-    setSchedule({ ...newSchedule, [activeDay]: dayAssignments });
     setShowSmartAssignModal(false);
+
+    const s = result.summary;
+    const scopeLabel =
+      scope === 'ALL_DAYS' ? `全期 ${s.daysAssigned} 日` : activeDay;
+    onNotify(
+      `✅ ${scopeLabel}優化完成（試排 ${s.trialsRun} 方案、連鎖調位 ${s.chainSwaps} 次、平衡微調 ${s.loadSwaps} 次）：非本科 ${s.totalSubstitutes} 個｜單日 ${s.minDaily}–${s.maxDaily} 節｜全期 ${s.minGlobal}–${s.maxGlobal} 節`
+    );
   };
 
 
@@ -2196,7 +2039,7 @@ const AppContent = () => {
 
   useEffect(() => {
     if (!toastMessage) return;
-    const t = setTimeout(() => setToastMessage(null), 3200);
+    const t = setTimeout(() => setToastMessage(null), 5500);
     return () => clearTimeout(t);
   }, [toastMessage]);
 
@@ -2973,6 +2816,7 @@ const AppContent = () => {
               hasActivityBoardTeachers={Object.values(
                 activityBoard[activeDay]?.cells || {}
               ).some((c) => (c?.teachers?.length || 0) > 0)}
+              onNotify={showToast}
             />
           )}
           {activeTab === 'venue' && (
