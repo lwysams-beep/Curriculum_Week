@@ -248,8 +248,8 @@ const SetupWizard = ({
   };
 
   return (
-    <div className="min-h-screen w-full bg-slate-50 flex items-center justify-center font-sans p-4 overflow-y-auto">
-      <div className="max-w-5xl w-full bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-200 p-6 md:p-10 flex flex-col animate-fadeIn my-4">
+    <div className="min-h-screen w-full bg-slate-50 flex items-stretch justify-center font-sans p-4 md:p-6 overflow-y-auto">
+      <div className="w-full max-w-[1600px] bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-200 p-6 md:p-10 flex flex-col justify-center animate-fadeIn">
         <div className="mb-8 text-center">
           <div className="inline-block bg-indigo-600 p-3.5 rounded-2xl mb-3 shadow-lg shadow-indigo-200"><Brain size={40} className="text-white" /></div>
           <h1 className="text-3xl md:text-4xl font-black text-slate-800 mb-1.5 tracking-tight">活動日編排系統 <span className="text-indigo-600">V6.61</span></h1>
@@ -522,8 +522,8 @@ const DashboardView = ({
   }, [config.daysCount, activityBoard]);
 
   return (
-    <div className="h-full overflow-y-auto p-6 md:p-8 bg-slate-50">
-      <div className="max-w-[1600px] mx-auto space-y-6">
+    <div className="h-full w-full overflow-y-auto p-6 md:p-8 bg-slate-50">
+      <div className="w-full space-y-6">
         {/* Top Event Name Input */}
         <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 flex-1 min-w-[260px]">
@@ -1597,8 +1597,15 @@ const StaffingSystem = ({
   return (
     <div className="h-full flex flex-col bg-slate-50 relative">
       <div className="bg-white border-b px-4 py-2 flex justify-between items-center shadow-sm z-20">
-        <div className="flex items-center gap-4">
-           <button onClick={() => setShowConfig(!showConfig)} className="p-1.5 rounded hover:bg-slate-100 text-slate-500"><Settings size={18} /></button>
+        <div className="flex items-center gap-3">
+           <button
+             onClick={() => setShowConfig(!showConfig)}
+             className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5"
+             title={showConfig ? '收起左側工具欄' : '展開左側工具欄'}
+           >
+             <Settings size={14} />
+             <span>{showConfig ? '收起工具欄' : '展開工具欄'}</span>
+           </button>
            <button onClick={handleUndo} disabled={history.length === 0} className={`p-1.5 rounded border flex items-center gap-1 ${history.length > 0 ? 'bg-white text-indigo-600 hover:bg-indigo-50 border-indigo-200' : 'bg-slate-100 text-slate-300 border-slate-200'}`}><Undo2 size={16}/> 撤銷</button>
            <div className="flex bg-slate-100 p-0.5 rounded">
              {Array.from({length: config.daysCount}, (_, i) => `Day ${i+1}`).map((d: any) => (
@@ -1709,10 +1716,13 @@ const StaffingSystem = ({
                    </div>
                 </div>
 
-                {/* 5. Exclusions */}
+                {/* 5. Exclusions (Resizable height) */}
                 <div>
-                  <label className="text-[10px] font-bold text-slate-400 mb-2 block uppercase flex items-center gap-1"><UserX size={12}/> 不可編堂名單 ({excludedTeachers.length})</label>
-                  <div className="max-h-32 overflow-y-auto border rounded p-1 bg-slate-50">
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-1"><UserX size={12}/> 不可編堂名單 ({excludedTeachers.length})</label>
+                    <span className="text-[9px] text-slate-400">可拖曳右下角拉長</span>
+                  </div>
+                  <div className="h-64 min-h-[140px] max-h-[600px] resize-y overflow-y-auto border rounded p-1 bg-slate-50">
                     {teacherList.map(t => (
                       <div key={t} onClick={() => toggleExcluded(t)} className={`flex items-center gap-2 px-2 py-1 cursor-pointer text-[10px] ${excludedTeachers.includes(t) ? 'text-red-500 font-bold bg-red-50' : 'text-slate-600 hover:bg-slate-100'}`}>
                          <div className={`w-3 h-3 rounded border flex items-center justify-center ${excludedTeachers.includes(t)?'bg-red-500 border-red-500':'bg-white'}`}>{excludedTeachers.includes(t) && <X size={8} className="text-white"/>}</div>
@@ -2340,7 +2350,7 @@ const AppContent = () => {
   const activeSave = saves.find((s) => s.id === activeSaveId) || null;
 
   return (
-    <div className="h-screen bg-slate-50 font-sans text-slate-900 flex overflow-hidden print:h-auto print:overflow-visible print:bg-white">
+    <div className="h-screen w-full bg-slate-50 font-sans text-slate-900 flex overflow-hidden print:h-auto print:overflow-visible print:block print:bg-white">
       <nav className={`${isSidebarOpen ? 'w-56' : 'w-0'} bg-white border-r flex-shrink-0 transition-all duration-300 ease-in-out overflow-hidden flex flex-col relative z-30 print:hidden`}>
         <div className="p-4 border-b flex items-center gap-2 bg-indigo-900 text-white h-16">
           <Brain className="flex-shrink-0" />
@@ -2401,7 +2411,7 @@ const AppContent = () => {
              <div className="w-8 h-8 bg-indigo-900 rounded-full flex items-center justify-center text-white text-xs font-bold">陳</div>
            </div>
         </header>
-        <div className="flex-1 overflow-hidden relative bg-slate-50">
+        <div className="flex-1 overflow-hidden relative bg-slate-50 print:overflow-visible print:h-auto print:block print:bg-white">
           {activeTab === 'dashboard' && (
             <DashboardView
               config={sysConfig}

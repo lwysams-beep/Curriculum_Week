@@ -149,6 +149,7 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
   };
 
   // Workbench states
+  const [showWorkbench, setShowWorkbench] = useState(true);
   const [targetClasses, setTargetClasses] = useState<string[]>([]);
   const [startP, setStartP] = useState<number>(1);
   const [endP, setEndP] = useState<number>(config.periodsCount);
@@ -752,10 +753,19 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
   };
 
   return (
-    <div className="h-full flex flex-col bg-slate-50 overflow-hidden">
+    <div className="h-full flex flex-col bg-slate-50 overflow-hidden print:h-auto print:overflow-visible print:block print:bg-white">
       {/* Top Toolbar */}
       <div className="bg-white border-b px-4 py-2.5 flex flex-wrap justify-between items-center gap-3 shadow-sm z-20 print:hidden">
         <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setShowWorkbench((prev) => !prev)}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5"
+            title={showWorkbench ? '收起左側工具欄' : '展開左側工具欄'}
+          >
+            <Sliders size={14} />
+            <span>{showWorkbench ? '收起工具欄' : '展開工具欄'}</span>
+          </button>
           <div className="flex bg-slate-100 p-0.5 rounded-lg">
             {Array.from({ length: config.daysCount }, (_, i) => `Day ${i + 1}`).map(
               (d) => (
@@ -829,8 +839,9 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex overflow-hidden print:block print:overflow-visible">
         {/* Left Workbench */}
+        {showWorkbench && (
         <div className="w-80 bg-white border-r overflow-y-auto p-4 space-y-4 flex-shrink-0 print:hidden">
           {/* Workload Bar */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-center justify-between">
@@ -1129,7 +1140,7 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
               placeholder="搜尋老師..."
               className="w-full border rounded px-2 py-1 text-xs mb-2 outline-none focus:border-red-400"
             />
-            <div className="max-h-32 overflow-y-auto flex flex-wrap gap-1">
+            <div className="h-44 min-h-[110px] max-h-[480px] resize-y overflow-y-auto flex flex-wrap gap-1 content-start border border-slate-100 rounded p-1.5 bg-slate-50">
               {staffingState.teacherList
                 .filter((t) =>
                   t.toLowerCase().includes(unavailSearch.toLowerCase())
@@ -1155,10 +1166,11 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
             </div>
           </div>
         </div>
+        )}
 
         {/* Right Chessboard Preview */}
-        <div className="flex-1 overflow-auto p-6 bg-slate-100/60 print:p-0 print:bg-white print:overflow-visible">
-          <div className="max-w-[1400px] mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 p-6 print:border-0 print:shadow-none">
+        <div className="flex-1 overflow-auto p-6 bg-slate-100/60 print:p-0 print:bg-white print:overflow-visible print:block">
+          <div className="w-full max-w-[1600px] mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 p-6 print:max-w-none print:p-2 print:border-0 print:shadow-none">
             <div className="text-center mb-6 pb-4 border-b">
               <div className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full mb-2 print:hidden">
                 <Grid size={13} />
@@ -1284,7 +1296,7 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
               })}
 
               {/* Separate Recess & Lunch Duty Table (另表書寫) */}
-              <div className="break-before-page break-inside-avoid pt-4">
+              <div className="print-break-before print-avoid-break pt-4">
                 <div className="bg-slate-800 text-white px-4 py-2 rounded-t-xl font-bold text-sm flex items-center justify-between">
                   <span>
                     小息及午膳當值表（{WEEKDAY_NAMES[effectiveDuty.weekday] || '星期一'} • {dayData.eventDate}）
@@ -1408,19 +1420,19 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
               </div>
 
               {/* Last Page Bottom-Right Principal Signature Box & Date */}
-              <div className="pt-8 mt-8 border-t border-slate-200 flex flex-col items-end break-inside-avoid">
-                <div className="w-72 space-y-4">
+              <div className="pt-8 mt-8 border-t border-slate-200 flex flex-col items-end print-avoid-break">
+                <div className="w-72 space-y-5">
                   <div className="flex items-end gap-3">
-                    <span className="text-sm font-bold text-slate-800 whitespace-nowrap">
+                    <span className="text-sm font-bold text-slate-900 whitespace-nowrap">
                       校長簽署：
                     </span>
-                    <div className="flex-1 h-14 border border-slate-400 rounded-md bg-white" />
+                    <div className="flex-1 h-16 border-2 border-slate-700 rounded-md bg-white" />
                   </div>
                   <div className="flex items-end gap-3">
-                    <span className="text-sm font-bold text-slate-800 whitespace-nowrap tracking-[0.5em]">
+                    <span className="text-sm font-bold text-slate-900 whitespace-nowrap tracking-[0.5em]">
                       日期：
                     </span>
-                    <div className="flex-1 border-b border-slate-700 pb-1 text-center text-sm text-slate-700">
+                    <div className="flex-1 border-b-2 border-slate-800 pb-1 text-center text-sm text-slate-800">
                       &nbsp;
                     </div>
                   </div>

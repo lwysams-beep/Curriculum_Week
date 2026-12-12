@@ -70,6 +70,7 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
       fullName: string | null;
       lessons: number;
       isExcluded: boolean;
+      excludedReason: string;
       isOverloaded: boolean;
     }[] = [];
 
@@ -89,6 +90,9 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
           const isExcluded = Boolean(
             resolved.fullName && excludedSet.has(resolved.fullName)
           );
+          const excludedReason = resolved.fullName
+            ? staffingState.autoExcludedReasons?.[resolved.fullName] || ''
+            : '';
           const isOverloaded = lessons >= duty.overloadThreshold;
           if (isExcluded || isOverloaded) {
             list.push({
@@ -98,6 +102,7 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
               fullName: resolved.fullName,
               lessons,
               isExcluded,
+              excludedReason,
               isOverloaded,
             });
           }
@@ -110,8 +115,28 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
     duty,
     staffingState.teacherList,
     staffingState.teacherDetails,
+    staffingState.autoExcludedReasons,
     dailyLessonCounts,
     excludedSet,
+  ]);
+
+  // Group excluded teachers by their special duty reason (e.g. P4 LAOH, P5 LAOH, P6 LAOH)
+  const excludedTeachersByReason = useMemo(() => {
+    const groups: Record<string, { fullName: string; shortName: string }[]> = {};
+    staffingState.excludedTeachers.forEach((t) => {
+      const reason =
+        staffingState.autoExcludedReasons?.[t]?.trim() || '其他不可編堂';
+      if (!groups[reason]) groups[reason] = [];
+      groups[reason].push({
+        fullName: t,
+        shortName: getTeacherShortName(t, staffingState.teacherDetails),
+      });
+    });
+    return Object.entries(groups).sort(([a], [b]) => a.localeCompare(b));
+  }, [
+    staffingState.excludedTeachers,
+    staffingState.autoExcludedReasons,
+    staffingState.teacherDetails,
   ]);
 
   // Suggest lighter-load teachers (not excluded, lessons < threshold)
@@ -127,6 +152,28 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
   }, [
     staffingState.teacherList,
     staffingState.teacherDetails,
+    dailyLessonCounts,
+    excludedSet,
+  ]);
+
+  // All teachers for picker (including excluded teachers tagged with their special duty title)
+  const allPickerTeachers = useMemo(() => {
+    return staffingState.teacherList
+      .map((t) => ({
+        fullName: t,
+        shortName: getTeacherShortName(t, staffingState.teacherDetails),
+        lessons: dailyLessonCounts[t] || 0,
+        isExcluded: excludedSet.has(t),
+        reason: staffingState.autoExcludedReasons?.[t]?.trim() || '',
+      }))
+      .sort((a, b) => {
+        if (a.isExcluded !== b.isExcluded) return a.isExcluded ? 1 : -1;
+        return a.lessons - b.lessons;
+      });
+  }, [
+    staffingState.teacherList,
+    staffingState.teacherDetails,
+    staffingState.autoExcludedReasons,
     dailyLessonCounts,
     excludedSet,
   ]);
@@ -255,8 +302,9 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
                     {w.slotLabel} {w.post}：{w.shortName}
                     {w.fullName ? `(${w.fullName})` : ''}
                     {w.isExcluded
-                      ? ' [不可編堂]'
-                      : ` [已上 ${w.lessons} 節]`}
+                      ? ` [${w.excludedReason || '不可編堂'}]`
+                      : ''}
+                    {w.isOverloaded ? ` [已上 ${w.lessons} 節]` : ''}
                   </span>
                 ))}
               </div>
@@ -284,6 +332,38 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
             <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5 text-xs font-bold text-emerald-700 flex items-center gap-2">
               <Check size={15} />
               目前所有當值同事皆未達過勞門檻（&lt; {duty.overloadThreshold} 節）且未列入不可編堂名單。
+            </div>
+          )}
+
+          {/* Excluded Teachers Grouped by Special Duty Title (e.g. P4 LAOH, P5 LAOH, P6 LAOH) */}
+          {excludedTeachersByReason.length > 0 && (
+            <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-3.5 space-y-2">
+              <div className="text-xs font-black text-amber-900 flex items-center justify-between">
+                <span>
+                  不可編堂名單（共 {staffingState.excludedTeachers.length} 位 • 按特別事務分類）
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {excludedTeachersByReason.map(([reason, teachers]) => (
+                  <div
+                    key={reason}
+                    className="flex flex-wrap items-center gap-1.5 text-[11px]"
+                  >
+                    <span className="px-2 py-0.5 rounded bg-amber-200 text-amber-950 font-black">
+                      {reason} ({teachers.length})
+                    </span>
+                    {teachers.map((t) => (
+                      <span
+                        key={t.fullName}
+                        className="bg-white border border-amber-200 text-slate-700 px-1.5 py-0.5 rounded font-bold"
+                        title={`${t.fullName} (${reason})`}
+                      >
+                        {t.shortName}
+                      </span>
+                    ))}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
@@ -327,6 +407,11 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
                               resolved.fullName &&
                                 excludedSet.has(resolved.fullName)
                             );
+                            const excludedReason = resolved.fullName
+                              ? staffingState.autoExcludedReasons?.[
+                                  resolved.fullName
+                                ]?.trim() || ''
+                              : '';
                             const isOverloaded =
                               lessons >= duty.overloadThreshold;
                             const hasAlert = isExcluded || isOverloaded;
@@ -337,7 +422,9 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
                                 title={
                                   resolved.fullName
                                     ? `${resolved.fullName}（當日 ${lessons} 節${
-                                        isExcluded ? '，不可編堂' : ''
+                                        isExcluded
+                                          ? `，${excludedReason || '不可編堂'}`
+                                          : ''
                                       }）`
                                     : entry
                                 }
@@ -357,7 +444,12 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
                                   {resolved.prefix}
                                   {resolved.shortName}
                                 </span>
-                                {resolved.fullName && (
+                                {isExcluded && (
+                                  <span className="text-[9px] bg-amber-200 text-amber-950 px-1 rounded font-black">
+                                    {excludedReason || '不可編堂'}
+                                  </span>
+                                )}
+                                {resolved.fullName && !isExcluded && (
                                   <span
                                     className={`text-[10px] ${
                                       hasAlert
@@ -502,13 +594,16 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-3 flex flex-wrap gap-1.5 content-start">
-              {suggestedTeachers
+              {allPickerTeachers
                 .filter(
                   (t) =>
                     t.fullName
                       .toLowerCase()
                       .includes(pickerSearch.toLowerCase()) ||
                     t.shortName
+                      .toLowerCase()
+                      .includes(pickerSearch.toLowerCase()) ||
+                    t.reason
                       .toLowerCase()
                       .includes(pickerSearch.toLowerCase())
                 )
@@ -527,7 +622,9 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
                         setPickingTarget(null);
                       }}
                       className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 transition-colors ${
-                        overloaded
+                        t.isExcluded
+                          ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                          : overloaded
                           ? 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100'
                           : 'bg-white border-slate-200 text-slate-700 hover:border-indigo-500 hover:bg-indigo-50'
                       }`}
@@ -536,15 +633,21 @@ export const RecessDutyModal: React.FC<RecessDutyModalProps> = ({
                       <span className="text-[10px] font-normal text-slate-400">
                         {t.fullName}
                       </span>
-                      <span
-                        className={`text-[10px] px-1 rounded ${
-                          overloaded
-                            ? 'bg-red-200 text-red-800'
-                            : 'bg-emerald-50 text-emerald-700'
-                        }`}
-                      >
-                        {t.lessons}節
-                      </span>
+                      {t.isExcluded ? (
+                        <span className="text-[10px] px-1 rounded bg-amber-200 text-amber-950 font-black">
+                          {t.reason || '不可編堂'}
+                        </span>
+                      ) : (
+                        <span
+                          className={`text-[10px] px-1 rounded ${
+                            overloaded
+                              ? 'bg-red-200 text-red-800'
+                              : 'bg-emerald-50 text-emerald-700'
+                          }`}
+                        >
+                          {t.lessons}節
+                        </span>
+                      )}
                     </button>
                   );
                 })}
