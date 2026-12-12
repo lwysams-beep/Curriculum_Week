@@ -252,7 +252,7 @@ const SetupWizard = ({
       <div className="max-w-5xl w-full bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-200 p-6 md:p-10 flex flex-col animate-fadeIn my-4">
         <div className="mb-8 text-center">
           <div className="inline-block bg-indigo-600 p-3.5 rounded-2xl mb-3 shadow-lg shadow-indigo-200"><Brain size={40} className="text-white" /></div>
-          <h1 className="text-3xl md:text-4xl font-black text-slate-800 mb-1.5 tracking-tight">課程指揮中心 <span className="text-indigo-600">V6.6</span></h1>
+          <h1 className="text-3xl md:text-4xl font-black text-slate-800 mb-1.5 tracking-tight">活動日編排系統 <span className="text-indigo-600">V6.61</span></h1>
           <p className="text-slate-500 font-medium text-sm">Smart Pool Sync • 4-Digit PIN Saves • Cloud Deep</p>
           <div className="mt-3 flex justify-center">
             <div className={`inline-flex items-center gap-2 text-xs px-3 py-1 rounded-full border font-bold ${isFirebaseReady ? 'bg-green-50 text-green-700 border-green-200' : 'bg-orange-50 text-orange-700 border-orange-200'}`}>
@@ -834,7 +834,7 @@ const VenueAllocationSystem = ({
   );
 };
 
-// --- Staffing System (V6.6) ---
+// --- Staffing System (V6.61) ---
 const StaffingSystem = ({
   config,
   activeDay,
@@ -893,7 +893,7 @@ const StaffingSystem = ({
 
   const [activePoolPeriod, setActivePoolPeriod] = useState(1);
   
-  // V6.6: Selection State for highlighting cell
+  // V6.61: Selection State for highlighting cell
   const [activeCell, setActiveCell] = useState<{classId: string, period: number} | null>(null);
 
   // Undo History
@@ -1261,7 +1261,7 @@ const StaffingSystem = ({
   const handleCellClick = (cls: string, period: number) => {
     const info = classTeacherInfo[cls] || { head: '-', subjects: [] };
     setSelectedClassInfo({ id: cls, info });
-    // V6.6: Sync Pool Period and Highlight Cell
+    // V6.61: Sync Pool Period and Highlight Cell
     setActivePoolPeriod(period);
     setActiveCell({ classId: cls, period: period });
   };
@@ -2344,7 +2344,7 @@ const AppContent = () => {
       <nav className={`${isSidebarOpen ? 'w-56' : 'w-0'} bg-white border-r flex-shrink-0 transition-all duration-300 ease-in-out overflow-hidden flex flex-col relative z-30 print:hidden`}>
         <div className="p-4 border-b flex items-center gap-2 bg-indigo-900 text-white h-16">
           <Brain className="flex-shrink-0" />
-          <span className="font-bold truncate">課程指揮中心</span>
+          <span className="font-bold truncate">活動日編排系統</span>
         </div>
         <div className="flex-1 overflow-y-auto py-4 space-y-1">
           <button onClick={() => setActiveTab('dashboard')} className={`w-full flex items-center gap-3 px-6 py-3 hover:bg-slate-50 text-slate-600 ${activeTab==='dashboard'?'bg-indigo-50 text-indigo-600 border-r-4 border-indigo-600':''}`}><Layout size={18} /><span className="text-sm font-bold">總覽儀表板</span></button>
@@ -2360,7 +2360,7 @@ const AppContent = () => {
             <ArrowLeft size={14} /> 切換存檔 / 主頁
           </button>
           <div className="text-[10px] text-slate-400 text-center flex flex-col items-center gap-0.5">
-            <span>V6.6 Final</span>
+            <span>V6.61 Final</span>
             <span className={`flex items-center gap-1 ${user ? 'text-green-500' : 'text-slate-300'}`}><Cloud size={10} /> {user ? 'Online' : 'Offline'}</span>
           </div>
         </div>
