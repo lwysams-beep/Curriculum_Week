@@ -653,9 +653,12 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
         const classes = getClassesForConfig(config, grade);
         if (classes.length === 0) return;
 
+        const gradeRemark = config.gradeRemarks?.[grade]?.trim();
         const rows: string[][] = [];
         rows.push(['香海正覺蓮社佛教正覺蓮社學校']);
-        rows.push([`${displayEventTitle} - ${grade} (${dayBanner})`]);
+        rows.push([
+          `${displayEventTitle} - ${grade}${gradeRemark ? `（${gradeRemark}）` : ''} (${dayBanner})`,
+        ]);
         rows.push(['節次', ...classes]);
 
         for (let p = 1; p <= config.periodsCount; p++) {
@@ -944,8 +947,15 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
 
                     return (
                       <div key={grade} className="print-avoid-break">
-                        <div className="bg-slate-800 text-white px-4 py-1.5 rounded-t-xl font-bold text-sm flex items-center justify-between">
-                          <span>{grade} 年級棋盤課表</span>
+                        <div className="bg-slate-800 text-white px-4 py-1.5 rounded-t-xl font-bold text-sm flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span>{grade} 年級棋盤課表</span>
+                            {config.gradeRemarks?.[grade]?.trim() && (
+                              <span className="text-xs font-bold bg-white/15 px-2.5 py-0.5 rounded-full text-amber-200 print:text-white">
+                                {config.gradeRemarks[grade].trim()}
+                              </span>
+                            )}
+                          </div>
                           <span className="text-xs opacity-75">
                             {classes.length} 班
                           </span>

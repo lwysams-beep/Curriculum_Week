@@ -17,6 +17,7 @@ export interface SysConfig {
   periodsCount: number;
   startDate: string;
   eventName?: string;
+  gradeRemarks?: Record<string, string>;
   venues?: string[];
   gradeClasses?: Record<string, string[]>;
 }

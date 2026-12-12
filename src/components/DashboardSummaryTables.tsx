@@ -1,11 +1,10 @@
 import React from 'react';
-import { MapPin, Users, Clock } from 'lucide-react';
+import { Users, Clock } from 'lucide-react';
 import {
   SysConfig,
   StaffingState,
   ActivityDayData,
   DayDutySchedule,
-  STAFFING_LEVELS,
   DUTY_SLOTS,
   getClassesForConfig,
   getWeekdayFromDate,
@@ -21,6 +20,11 @@ const WEEKDAY_NAMES: Record<number, string> = {
   4: '星期四',
   5: '星期五',
 };
+
+const GRADE_GROUPS: { id: string; label: string; grades: string[] }[] = [
+  { id: 'lower', label: 'P1–P3', grades: ['P1', 'P2', 'P3'] },
+  { id: 'upper', label: 'P4–P6', grades: ['P4', 'P5', 'P6'] },
+];
 
 function computeDayDate(startDate: string, dayKey: string): string {
   try {
@@ -50,9 +54,6 @@ export const DashboardSummaryTables: React.FC<DashboardSummaryTablesProps> = ({
     { length: config.daysCount },
     (_, i) => `Day ${i + 1}`
   );
-  const enabledGrades = STAFFING_LEVELS.filter((g) =>
-    config.selectedGrades.includes(g)
-  );
 
   const getDayDataFor = (dayKey: string): ActivityDayData => {
     const existing = activityBoard[dayKey];
@@ -71,61 +72,54 @@ export const DashboardSummaryTables: React.FC<DashboardSummaryTablesProps> = ({
     return createDefaultDutySchedule(wd, 5);
   };
 
-  const getMergedCell = (
+  const getCellTeachers = (
     dayKey: string,
     dData: ActivityDayData,
     cls: string,
     p: number
-  ) => {
+  ): string[] => {
     const cell = dData.cells[`${cls}_${p}`];
+    if (cell && cell.teachers && cell.teachers.length > 0) {
+      return cell.teachers;
+    }
     const staffSlot = (staffingState.schedule[dayKey] || []).find(
       (s) => s.classId === cls && s.period === p
     );
-    const teachers =
-      cell && cell.teachers && cell.teachers.length > 0
-        ? cell.teachers
-        : staffSlot?.teachers || [];
-    const act = cell?.act?.trim() || '';
-    const loc = cell?.loc?.trim() || '';
-    if (!act && !loc && teachers.length === 0) return null;
-    return { act, loc, teachers };
+    return staffSlot?.teachers || [];
   };
 
-  const getCellPerimeterStyle = (
-    dayKey: string,
-    dData: ActivityDayData,
-    classes: string[],
-    cIdx: number,
-    p: number
-  ): React.CSSProperties => {
-    const getAct = (ci: number, period: number): string => {
-      if (
-        ci < 0 ||
-        ci >= classes.length ||
-        period < 1 ||
-        period > config.periodsCount
-      ) {
-        return '';
-      }
-      return getMergedCell(dayKey, dData, classes[ci], period)?.act || '';
-    };
-    const act = getAct(cIdx, p);
-    if (!act) return {};
-    const sameUp = getAct(cIdx, p - 1) === act;
-    const sameDown = getAct(cIdx, p + 1) === act;
-    const sameLeft = getAct(cIdx - 1, p) === act;
-    const sameRight = getAct(cIdx + 1, p) === act;
-    if (!(sameUp || sameDown || sameLeft || sameRight)) return {};
+  // Active grade groups (only include P1-P3 if any of P1-P3 is enabled, and P4-P6 only if any of P4-P6 is enabled)
+  const activeGradeGroups = GRADE_GROUPS.map((grp) => {
+    const gradesInGroup = grp.grades
+      .filter((g) => config.selectedGrades.includes(g))
+      .map((g) => ({
+        grade: g,
+        classes: getClassesForConfig(config, g),
+        remark: config.gradeRemarks?.[g]?.trim() || '',
+      }))
+      .filter((item) => item.classes.length > 0);
 
-    const thick = '2.5px solid #0f172a';
-    const thin = '1px solid #e2e8f0';
+    const flatClasses = gradesInGroup.flatMap((gItem, gIdx) =>
+      gItem.classes.map((cls, cIdx) => ({
+        grade: gItem.grade,
+        cls,
+        isGradeEnd:
+          cIdx === gItem.classes.length - 1 && gIdx < gradesInGroup.length - 1,
+      }))
+    );
+
+    const label =
+      gradesInGroup.length > 1
+        ? `${gradesInGroup[0].grade}–${gradesInGroup[gradesInGroup.length - 1].grade}`
+        : gradesInGroup[0]?.grade || grp.label;
+
     return {
-      borderTop: sameUp ? thin : thick,
-      borderBottom: sameDown ? thin : thick,
-      borderLeft: sameLeft ? thin : thick,
-      borderRight: sameRight ? thin : thick,
+      id: grp.id,
+      label,
+      gradesInGroup,
+      flatClasses,
     };
-  };
+  }).filter((g) => g.flatClasses.length > 0);
 
   const dutyChunks: string[][] = [];
   for (let i = 0; i < allDayKeys.length; i += 5) {
@@ -134,7 +128,7 @@ export const DashboardSummaryTables: React.FC<DashboardSummaryTablesProps> = ({
 
   return (
     <div className="space-y-8 mt-8 pt-8 border-t border-slate-200">
-      {/* Table 2: 老師入班分配表 (Live synced with 整合課表 & 人手分配) */}
+      {/* Table 2: Compact Teacher Assignment Tables (Teacher short names only; P1-P3 combined, P4-P6 combined if present) */}
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-lg font-black text-slate-800 flex items-center gap-2">
@@ -142,7 +136,7 @@ export const DashboardSummaryTables: React.FC<DashboardSummaryTablesProps> = ({
             老師入班分配表
           </h4>
           <span className="text-xs text-slate-400 font-bold print:hidden">
-            即時與「整合課表」及「人手分配」同步（顯示教師簡稱）
+            只顯示老師簡稱 • P1–P3 合併一表（如有 P4–P6 另開第二表）• 即時與整合課表同步
           </span>
         </div>
 
@@ -152,290 +146,131 @@ export const DashboardSummaryTables: React.FC<DashboardSummaryTablesProps> = ({
           const dayBanner = `${dayKey} • ${dData.eventDate}（${WEEKDAY_NAMES[dDuty.weekday] || ''}）`;
 
           return (
-            <div
-              key={dayKey}
-              className="space-y-4 print-break-before"
-            >
-              <div className="bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-2 font-black text-indigo-900 text-sm flex items-center justify-between">
-                <span>{dayBanner}</span>
-                <span className="text-xs font-bold text-indigo-600">
-                  老師入班分配
-                </span>
-              </div>
-
-              {enabledGrades.map((grade) => {
-                const classes = getClassesForConfig(config, grade);
-                if (classes.length === 0) return null;
-
-                return (
-                  <div
-                    key={`${dayKey}_${grade}`}
-                    className="rounded-xl border border-slate-300 overflow-hidden shadow-sm print-avoid-break"
-                  >
-                    <div className="bg-slate-800 text-white px-4 py-1.5 font-bold text-xs flex items-center justify-between">
-                      <span>{grade} 年級入班分配表</span>
-                      <span className="opacity-75">{classes.length} 班</span>
-                    </div>
-                    <div className="overflow-x-auto print:overflow-visible">
-                      <table className="w-full border-collapse table-fixed min-w-[600px] print:min-w-0 text-xs">
-                        <thead>
-                          <tr className="bg-slate-100 border-b border-slate-300">
-                            <th className="w-20 p-2 text-center font-bold text-slate-600 border-r border-slate-300">
-                              節次
-                            </th>
-                            {classes.map((cls) => (
-                              <th
-                                key={cls}
-                                className="p-2 text-center font-black text-slate-800 border-r last:border-r-0 border-slate-300"
-                              >
-                                {cls}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {Array.from(
-                            { length: config.periodsCount },
-                            (_, i) => i + 1
-                          ).map((p) => {
-                            const getFullGradeInfo = (period: number) => {
-                              if (
-                                classes.length <= 1 ||
-                                period < 1 ||
-                                period > config.periodsCount
-                              ) {
-                                return null;
-                              }
-                              const first = getMergedCell(
-                                dayKey,
-                                dData,
-                                classes[0],
-                                period
-                              );
-                              const firstAct = first?.act || '';
-                              if (!firstAct) return null;
-                              const firstLoc = first?.loc || '';
-                              const allSame = classes.every((c) => {
-                                const m = getMergedCell(dayKey, dData, c, period);
-                                return (
-                                  (m?.act || '') === firstAct &&
-                                  (m?.loc || '') === firstLoc
-                                );
-                              });
-                              return allSame
-                                ? { act: firstAct, loc: firstLoc }
-                                : null;
-                            };
-
-                            const fullGradeInfo = getFullGradeInfo(p);
-                            const prevFullGrade = getFullGradeInfo(p - 1);
-                            const nextFullGrade = getFullGradeInfo(p + 1);
-                            const hasRecessAbove =
-                              dData.recessBeforePeriods.includes(p);
-                            const hasRecessBelow =
-                              dData.recessBeforePeriods.includes(p + 1);
-
-                            const sameFullPrev = Boolean(
-                              fullGradeInfo &&
-                                prevFullGrade &&
-                                prevFullGrade.act === fullGradeInfo.act &&
-                                prevFullGrade.loc === fullGradeInfo.loc &&
-                                !hasRecessAbove
-                            );
-                            const sameFullNext = Boolean(
-                              fullGradeInfo &&
-                                nextFullGrade &&
-                                nextFullGrade.act === fullGradeInfo.act &&
-                                nextFullGrade.loc === fullGradeInfo.loc &&
-                                !hasRecessBelow
-                            );
-                            const showFullGradeBanner = Boolean(
-                              fullGradeInfo && !sameFullPrev
-                            );
-                            const thick = '2.5px solid #0f172a';
-                            const thin = '1px solid #e2e8f0';
-
-                            return (
-                              <React.Fragment key={p}>
-                                {hasRecessAbove && (
-                                  <tr className="bg-slate-200/80 border-b border-slate-300">
-                                    <td className="p-1 text-center text-[11px] font-bold text-slate-600 border-r border-slate-300">
-                                      小息
-                                    </td>
-                                    <td
-                                      colSpan={classes.length}
-                                      className="p-1 text-center text-[11px] font-bold tracking-[0.25em] text-slate-600"
-                                    >
-                                      RECESS
-                                    </td>
-                                  </tr>
-                                )}
-
-                                {fullGradeInfo ? (
-                                  <>
-                                    {showFullGradeBanner && (
-                                      <tr className="bg-indigo-50/40 print:bg-slate-50/60">
-                                        <td
-                                          rowSpan={2}
-                                          className="p-2 text-center font-bold text-slate-600 bg-slate-50 border-r border-b border-slate-300 align-middle"
-                                        >
-                                          第 {p} 節
-                                        </td>
-                                        <td
-                                          colSpan={classes.length}
-                                          style={{
-                                            borderTop: thick,
-                                            borderLeft: thick,
-                                            borderRight: thick,
-                                            borderBottom: '1px dashed #cbd5e1',
-                                          }}
-                                          className="px-3 py-1.5 text-center"
-                                        >
-                                          <div className="flex flex-wrap items-center justify-center gap-2">
-                                            <span className="text-xs font-black text-slate-900">
-                                              {fullGradeInfo.act}
-                                            </span>
-                                            {fullGradeInfo.loc && (
-                                              <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-indigo-700 bg-white border border-indigo-200 px-2 py-0.5 rounded-full print:border-slate-400 print:text-slate-700">
-                                                <MapPin size={10} />
-                                                {fullGradeInfo.loc}
-                                              </span>
-                                            )}
-                                          </div>
-                                        </td>
-                                      </tr>
-                                    )}
-                                    <tr className="border-b last:border-b-0 border-slate-200">
-                                      {!showFullGradeBanner && (
-                                        <td className="p-2 text-center font-bold text-slate-600 bg-slate-50 border-r border-slate-300">
-                                          第 {p} 節
-                                        </td>
-                                      )}
-                                      {classes.map((cls, cIdx) => {
-                                        const merged = getMergedCell(
-                                          dayKey,
-                                          dData,
-                                          cls,
-                                          p
-                                        );
-                                        return (
-                                          <td
-                                            key={cls}
-                                            style={{
-                                              borderTop: showFullGradeBanner
-                                                ? 'none'
-                                                : thin,
-                                              borderBottom: sameFullNext
-                                                ? thin
-                                                : thick,
-                                              borderLeft:
-                                                cIdx === 0 ? thick : thin,
-                                              borderRight:
-                                                cIdx === classes.length - 1
-                                                  ? thick
-                                                  : thin,
-                                            }}
-                                            className="p-1.5 h-10 align-middle text-center"
-                                          >
-                                            <span
-                                              className="text-[11px] font-bold text-indigo-700 print:text-slate-900"
-                                              title={
-                                                merged?.teachers.join('、') || ''
-                                              }
-                                            >
-                                              {merged &&
-                                              merged.teachers.length > 0
-                                                ? merged.teachers
-                                                    .map((t) =>
-                                                      getTeacherShortName(
-                                                        t,
-                                                        staffingState.teacherDetails
-                                                      )
-                                                    )
-                                                    .join('、')
-                                                : '-'}
-                                            </span>
-                                          </td>
-                                        );
-                                      })}
-                                    </tr>
-                                  </>
-                                ) : (
-                                  <tr className="border-b last:border-b-0 border-slate-200">
-                                    <td className="p-2 text-center font-bold text-slate-600 bg-slate-50 border-r border-slate-300">
-                                      第 {p} 節
-                                    </td>
-                                    {classes.map((cls, cIdx) => {
-                                      const merged = getMergedCell(
-                                        dayKey,
-                                        dData,
-                                        cls,
-                                        p
-                                      );
-                                      const perimeterStyle =
-                                        getCellPerimeterStyle(
-                                          dayKey,
-                                          dData,
-                                          classes,
-                                          cIdx,
-                                          p
-                                        );
-                                      return (
-                                        <td
-                                          key={cls}
-                                          style={perimeterStyle}
-                                          className="p-1.5 border border-slate-200 h-16 align-middle text-center"
-                                        >
-                                          {merged ? (
-                                            <div className="flex flex-col items-center justify-center gap-0.5">
-                                              {merged.loc && (
-                                                <span className="text-[10px] text-slate-400 flex items-center gap-0.5">
-                                                  <MapPin size={9} />
-                                                  {merged.loc}
-                                                </span>
-                                              )}
-                                              {merged.act && (
-                                                <span className="text-[11px] font-bold text-slate-800 leading-tight">
-                                                  {merged.act}
-                                                </span>
-                                              )}
-                                              {merged.teachers.length > 0 && (
-                                                <span
-                                                  className="text-[11px] font-bold text-indigo-700 print:text-slate-900"
-                                                  title={merged.teachers.join(
-                                                    '、'
-                                                  )}
-                                                >
-                                                  {merged.teachers
-                                                    .map((t) =>
-                                                      getTeacherShortName(
-                                                        t,
-                                                        staffingState.teacherDetails
-                                                      )
-                                                    )
-                                                    .join('、')}
-                                                </span>
-                                              )}
-                                            </div>
-                                          ) : (
-                                            <span className="text-slate-300">
-                                              -
-                                            </span>
-                                          )}
-                                        </td>
-                                      );
-                                    })}
-                                  </tr>
-                                )}
-                              </React.Fragment>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+            <div key={dayKey} className="space-y-4">
+              {activeGradeGroups.map((group) => (
+                <div
+                  key={`${dayKey}_${group.id}`}
+                  className="rounded-xl border border-slate-300 overflow-hidden shadow-sm print-avoid-break"
+                >
+                  <div className="bg-slate-800 text-white px-4 py-2 font-bold text-xs flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      {dayBanner} — {group.label} 老師入班分配表
+                    </span>
+                    <span className="opacity-75">
+                      共 {group.flatClasses.length} 班
+                    </span>
                   </div>
-                );
-              })}
+                  <div className="overflow-x-auto print:overflow-visible">
+                    <table className="w-full border-collapse table-fixed min-w-[680px] print:min-w-0 text-[11px]">
+                      <thead>
+                        {/* Row 1: Grade Headers with optional Grade Remarks */}
+                        <tr className="bg-indigo-50/80 border-b border-slate-300">
+                          <th
+                            rowSpan={2}
+                            className="w-16 p-1.5 text-center font-bold text-slate-700 bg-slate-100 border-r border-slate-300 align-middle"
+                          >
+                            節次
+                          </th>
+                          {group.gradesInGroup.map((gItem, gIdx) => (
+                            <th
+                              key={gItem.grade}
+                              colSpan={gItem.classes.length}
+                              className={`p-1.5 text-center font-black text-indigo-900 ${
+                                gIdx < group.gradesInGroup.length - 1
+                                  ? 'border-r-2 border-slate-400'
+                                  : ''
+                              }`}
+                            >
+                              <span>{gItem.grade}</span>
+                              {gItem.remark && (
+                                <span className="ml-1.5 text-[10px] font-bold text-indigo-600">
+                                  ({gItem.remark})
+                                </span>
+                              )}
+                            </th>
+                          ))}
+                        </tr>
+                        {/* Row 2: Class Columns */}
+                        <tr className="bg-slate-100 border-b border-slate-300">
+                          {group.flatClasses.map((item) => (
+                            <th
+                              key={item.cls}
+                              className={`p-1.5 text-center font-black text-slate-800 ${
+                                item.isGradeEnd
+                                  ? 'border-r-2 border-slate-400'
+                                  : 'border-r last:border-r-0 border-slate-300'
+                              }`}
+                            >
+                              {item.cls}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {Array.from(
+                          { length: config.periodsCount },
+                          (_, i) => i + 1
+                        ).map((p) => (
+                          <React.Fragment key={p}>
+                            {dData.recessBeforePeriods.includes(p) && (
+                              <tr className="bg-slate-200/80 border-b border-slate-300">
+                                <td className="p-1 text-center text-[10px] font-bold text-slate-600 border-r border-slate-300">
+                                  小息
+                                </td>
+                                <td
+                                  colSpan={group.flatClasses.length}
+                                  className="p-1 text-center text-[10px] font-bold tracking-[0.25em] text-slate-600"
+                                >
+                                  RECESS
+                                </td>
+                              </tr>
+                            )}
+                            <tr className="border-b last:border-b-0 border-slate-200 hover:bg-slate-50/60">
+                              <td className="p-1.5 text-center font-bold text-slate-600 bg-slate-50 border-r border-slate-300">
+                                L{p}
+                              </td>
+                              {group.flatClasses.map((item) => {
+                                const teachers = getCellTeachers(
+                                  dayKey,
+                                  dData,
+                                  item.cls,
+                                  p
+                                );
+                                return (
+                                  <td
+                                    key={item.cls}
+                                    className={`p-1.5 text-center align-middle ${
+                                      item.isGradeEnd
+                                        ? 'border-r-2 border-slate-400'
+                                        : 'border-r last:border-r-0 border-slate-200'
+                                    }`}
+                                    title={teachers.join('、')}
+                                  >
+                                    {teachers.length > 0 ? (
+                                      <span className="font-bold text-slate-800">
+                                        {teachers
+                                          .map((t) =>
+                                            getTeacherShortName(
+                                              t,
+                                              staffingState.teacherDetails
+                                            )
+                                          )
+                                          .join('、')}
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-300">-</span>
+                                    )}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          </React.Fragment>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
             </div>
           );
         })}

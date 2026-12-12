@@ -414,6 +414,7 @@ const SetupWizard = ({
 const DashboardView = ({
   config,
   onUpdateEventName,
+  onUpdateGradeRemark,
   staffingState,
   venueSchedule,
   venueOccupied,
@@ -421,6 +422,7 @@ const DashboardView = ({
 }: {
   config: SysConfig;
   onUpdateEventName: (name: string) => void;
+  onUpdateGradeRemark: (grade: string, remark: string) => void;
   staffingState: StaffingState;
   venueSchedule: Record<string, any>;
   venueOccupied: Record<string, Record<string, Record<number, VenueOccupyInfo>>>;
@@ -554,27 +556,52 @@ const DashboardView = ({
   return (
     <div className="h-full w-full overflow-y-auto p-6 md:p-8 bg-slate-50 print:h-auto print:overflow-visible print:p-0 print:bg-white">
       <div className="w-full space-y-6 print:space-y-0">
-        {/* Top Event Name Input */}
-        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-4 print:hidden">
-          <div className="flex items-center gap-3 flex-1 min-w-[260px]">
-            <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center flex-shrink-0">
-              <FileText size={20} />
+        {/* Top Event Name Input & Per-Grade Remarks */}
+        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-4 print:hidden">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3 flex-1 min-w-[260px]">
+              <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center flex-shrink-0">
+                <FileText size={20} />
+              </div>
+              <div className="flex-1">
+                <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
+                  活動名稱（同步顯示於流程標題與整合課表列印抬頭）
+                </label>
+                <input
+                  type="text"
+                  value={config.eventName || ''}
+                  onChange={(e) => onUpdateEventName(e.target.value)}
+                  placeholder="請輸入活動名稱（例如：2026-2027 全方位學習周）"
+                  className="w-full text-lg font-black text-slate-800 border-b-2 border-slate-200 focus:border-indigo-600 outline-none pb-1 bg-transparent transition-colors placeholder:font-normal placeholder:text-slate-300"
+                />
+              </div>
             </div>
-            <div className="flex-1">
-              <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                活動名稱（同步顯示於流程標題與整合課表列印抬頭）
-              </label>
-              <input
-                type="text"
-                value={config.eventName || ''}
-                onChange={(e) => onUpdateEventName(e.target.value)}
-                placeholder="請輸入活動名稱（例如：2026-2027 全方位學習周）"
-                className="w-full text-lg font-black text-slate-800 border-b-2 border-slate-200 focus:border-indigo-600 outline-none pb-1 bg-transparent transition-colors placeholder:font-normal placeholder:text-slate-300"
-              />
+            <div className="text-xs text-slate-500 font-bold bg-slate-50 border border-slate-200 px-3 py-2 rounded-xl">
+              {config.daysCount} 日 × {config.periodsCount} 節 • {config.selectedGrades.join(', ')}
             </div>
           </div>
-          <div className="text-xs text-slate-500 font-bold bg-slate-50 border border-slate-200 px-3 py-2 rounded-xl">
-            {config.daysCount} 日 × {config.periodsCount} 節 • {config.selectedGrades.join(', ')}
+
+          {/* Per-Grade Remarks Rows */}
+          <div className="pt-3 border-t border-slate-100 space-y-2">
+            <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+              各年級備註（會自動顯示於「{eventTitle}流程」及「整合課表」列印的年級標題旁）
+            </div>
+            <div className="space-y-2">
+              {STAFFING_LEVELS.filter((g) => config.selectedGrades.includes(g)).map((grade) => (
+                <div key={grade} className="flex items-center gap-3">
+                  <label className="w-20 text-xs font-black text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg px-2.5 py-1.5 text-center flex-shrink-0">
+                    {grade}備註
+                  </label>
+                  <input
+                    type="text"
+                    value={config.gradeRemarks?.[grade] || ''}
+                    onChange={(e) => onUpdateGradeRemark(grade, e.target.value)}
+                    placeholder={`輸入 ${grade} 備註內容（選填）...`}
+                    className="flex-1 text-xs font-bold text-slate-700 border border-slate-200 rounded-lg px-3 py-1.5 outline-none focus:border-indigo-500 bg-slate-50/50 focus:bg-white transition-colors"
+                  />
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -688,10 +715,17 @@ const DashboardView = ({
                 key={gt.grade}
                 className="rounded-xl border border-slate-200 overflow-hidden shadow-sm print-avoid-break"
               >
-                <div className="bg-indigo-900 text-white px-4 py-2.5 flex items-center justify-between">
-                  <span className="font-black text-sm">
-                    {gt.grade}（{gt.gradeLabel}）
-                  </span>
+                <div className="bg-indigo-900 text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-black text-sm">
+                      {gt.grade}（{gt.gradeLabel}）
+                    </span>
+                    {config.gradeRemarks?.[gt.grade]?.trim() && (
+                      <span className="text-xs font-bold bg-white/15 px-2.5 py-0.5 rounded-full text-amber-200 print:text-white">
+                        {config.gradeRemarks[gt.grade].trim()}
+                      </span>
+                    )}
+                  </div>
                   <span className="text-xs opacity-80">{gt.classCount} 班</span>
                 </div>
                 <div className="overflow-x-auto print:overflow-visible">
@@ -2702,6 +2736,21 @@ const AppContent = () => {
     setHasUnsavedChanges(true);
   };
 
+  const handleUpdateGradeRemark = (grade: string, remark: string) => {
+    setSysConfig((prev) =>
+      prev
+        ? {
+            ...prev,
+            gradeRemarks: {
+              ...(prev.gradeRemarks || {}),
+              [grade]: remark,
+            },
+          }
+        : prev
+    );
+    setHasUnsavedChanges(true);
+  };
+
   const handleApplyVenueSettings = ({
     venues,
     renameMap,
@@ -2904,6 +2953,7 @@ const AppContent = () => {
             <DashboardView
               config={sysConfig}
               onUpdateEventName={handleUpdateEventName}
+              onUpdateGradeRemark={handleUpdateGradeRemark}
               staffingState={staffingState}
               venueSchedule={venueSchedule}
               venueOccupied={venueOccupied}
