@@ -470,56 +470,80 @@ const DashboardView = ({
     return { percent, filledSlots, totalSlots, venueCount: venues.length };
   }, [config, venueSchedule]);
 
-  // 3. 每日流程（由整合課表抽取）
-  const dayFlowList = useMemo(() => {
-    return Array.from({ length: config.daysCount }, (_, idx) => {
-      const dayKey = `Day ${idx + 1}`;
-      const dayBoard = activityBoard[dayKey];
-      const cells = dayBoard?.cells || {};
-      const activityMap = new Map<string, { act: string; loc: string; periods: Set<number> }>();
+  // 3. 按年級分表（縱向 Day 1 ~ Day X，橫向 L1 ~ L{N}，由整合課表抽取）
+  const GRADE_ZH_LABELS: Record<string, string> = {
+    P1: '一年級',
+    P2: '二年級',
+    P3: '三年級',
+    P4: '四年級',
+    P5: '五年級',
+    P6: '六年級',
+  };
 
-      Object.entries(cells).forEach(([cellKey, cell]) => {
-        if (!cell?.act?.trim()) return;
-        const pStr = cellKey.slice(cellKey.lastIndexOf('_') + 1);
-        const period = parseInt(pStr, 10);
-        const groupKey = `${cell.act.trim()}__${cell.loc || ''}`;
-        if (!activityMap.has(groupKey)) {
-          activityMap.set(groupKey, {
-            act: cell.act.trim(),
-            loc: cell.loc || '',
-            periods: new Set<number>(),
+  const gradeFlowTables = useMemo(() => {
+    const enabledGrades = STAFFING_LEVELS.filter((g) =>
+      config.selectedGrades.includes(g)
+    );
+    const periods = Array.from({ length: config.periodsCount }, (_, i) => i + 1);
+
+    const getDayDate = (dayIndex: number, dayKey: string) => {
+      if (activityBoard[dayKey]?.eventDate) return activityBoard[dayKey].eventDate;
+      try {
+        const d = new Date(config.startDate);
+        if (isNaN(d.getTime())) return '';
+        d.setDate(d.getDate() + dayIndex);
+        return d.toISOString().split('T')[0];
+      } catch {
+        return '';
+      }
+    };
+
+    return enabledGrades.map((grade) => {
+      const classes = getClassesForConfig(config, grade);
+      const rows = Array.from({ length: config.daysCount }, (_, dIdx) => {
+        const dayKey = `Day ${dIdx + 1}`;
+        const cells = activityBoard[dayKey]?.cells || {};
+        const lessons = periods.map((p) => {
+          const groupMap = new Map<
+            string,
+            { act: string; loc: string; classes: string[] }
+          >();
+          classes.forEach((cls) => {
+            const cell = cells[`${cls}_${p}`];
+            const act = cell?.act?.trim() || '';
+            if (!act) return;
+            const loc = cell?.loc?.trim() || '';
+            const key = `${act}__${loc}`;
+            if (!groupMap.has(key)) {
+              groupMap.set(key, { act, loc, classes: [] });
+            }
+            groupMap.get(key)!.classes.push(cls);
           });
-        }
-        if (!isNaN(period)) {
-          activityMap.get(groupKey)!.periods.add(period);
-        }
+          return {
+            period: p,
+            entries: Array.from(groupMap.values()),
+            allSame:
+              groupMap.size === 1 &&
+              Array.from(groupMap.values())[0].classes.length === classes.length,
+          };
+        });
+
+        return {
+          dayKey,
+          eventDate: getDayDate(dIdx, dayKey),
+          lessons,
+        };
       });
 
-      const items = Array.from(activityMap.values())
-        .map((item) => {
-          const sortedP = Array.from(item.periods).sort((a, b) => a - b);
-          const periodLabel =
-            sortedP.length > 1
-              ? `P${sortedP[0]}-P${sortedP[sortedP.length - 1]}`
-              : sortedP.length === 1
-              ? `P${sortedP[0]}`
-              : '';
-          return {
-            act: item.act,
-            loc: item.loc,
-            periodLabel,
-            firstPeriod: sortedP[0] || 99,
-          };
-        })
-        .sort((a, b) => a.firstPeriod - b.firstPeriod);
-
       return {
-        dayKey,
-        eventDate: dayBoard?.eventDate || '',
-        items,
+        grade,
+        gradeLabel: GRADE_ZH_LABELS[grade] || grade,
+        classCount: classes.length,
+        periods,
+        rows,
       };
     });
-  }, [config.daysCount, activityBoard]);
+  }, [config, activityBoard]);
 
   return (
     <div className="h-full w-full overflow-y-auto p-6 md:p-8 bg-slate-50">
@@ -620,58 +644,115 @@ const DashboardView = ({
           </div>
         </div>
 
-        {/* Event Flow extracted from 整合課表 */}
+        {/* Event Flow extracted from 整合課表: Per-Grade Tables (Rows: Day 1..X, Cols: L1..LN) */}
         <div className="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-slate-200">
-          <div className="flex justify-between items-center mb-6">
+          <div className="flex flex-wrap justify-between items-center gap-2 mb-6">
             <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2">
               <Calendar className="text-indigo-600" /> {eventTitle}流程
             </h3>
             <span className="text-xs text-slate-400 font-bold">
-              自動由「整合課表」抽取各日活動
+              按年級分表（縱向 Day 1–Day {config.daysCount} • 橫向 L1–L{config.periodsCount} • 自動由「整合課表」抽取）
             </span>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            {dayFlowList.map((day) => (
+
+          <div className="space-y-6">
+            {gradeFlowTables.map((gt) => (
               <div
-                key={day.dayKey}
-                className="bg-slate-50 p-4 rounded-xl border border-slate-200 flex flex-col"
+                key={gt.grade}
+                className="rounded-xl border border-slate-200 overflow-hidden shadow-sm"
               >
-                <div className="flex items-center justify-between border-b border-slate-200 pb-2 mb-3">
-                  <h4 className="font-black text-indigo-700">{day.dayKey}</h4>
-                  {day.eventDate && (
-                    <span className="text-[11px] text-slate-400 font-medium">
-                      {day.eventDate}
-                    </span>
-                  )}
+                <div className="bg-indigo-900 text-white px-4 py-2.5 flex items-center justify-between">
+                  <span className="font-black text-sm">
+                    {gt.grade}（{gt.gradeLabel}）
+                  </span>
+                  <span className="text-xs opacity-80">{gt.classCount} 班</span>
                 </div>
-                {day.items.length > 0 ? (
-                  <ul className="space-y-2 flex-1">
-                    {day.items.map((item, idx) => (
-                      <li
-                        key={idx}
-                        className="text-xs bg-white p-2 rounded-lg border border-slate-100 shadow-sm"
-                      >
-                        <div className="font-bold text-slate-800 flex items-center justify-between gap-1">
-                          <span className="truncate">{item.act}</span>
-                          {item.periodLabel && (
-                            <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded flex-shrink-0">
-                              {item.periodLabel}
-                            </span>
-                          )}
-                        </div>
-                        {item.loc && (
-                          <div className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
-                            <MapPin size={10} /> {item.loc}
-                          </div>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <div className="text-xs text-slate-400 italic py-6 text-center">
-                    尚未於「整合課表」設定活動
-                  </div>
-                )}
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse table-fixed min-w-[700px] text-xs">
+                    <thead>
+                      <tr className="bg-slate-100 border-b border-slate-200">
+                        <th className="w-28 p-2.5 text-center font-bold text-slate-600 border-r border-slate-200">
+                          日數
+                        </th>
+                        {gt.periods.map((p) => (
+                          <th
+                            key={p}
+                            className="p-2.5 text-center font-black text-indigo-700 border-r last:border-r-0 border-slate-200"
+                          >
+                            L{p}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {gt.rows.map((row) => (
+                        <tr
+                          key={row.dayKey}
+                          className="border-b last:border-b-0 border-slate-200 hover:bg-slate-50/70"
+                        >
+                          <td className="p-2.5 text-center bg-slate-50 border-r border-slate-200 align-middle">
+                            <div className="font-black text-slate-800">
+                              {row.dayKey}
+                            </div>
+                            {row.eventDate && (
+                              <div className="text-[10px] text-slate-400 mt-0.5">
+                                {row.eventDate}
+                              </div>
+                            )}
+                          </td>
+                          {row.lessons.map((lesson) => (
+                            <td
+                              key={lesson.period}
+                              className="p-2 border-r last:border-r-0 border-slate-200 align-middle text-center"
+                            >
+                              {lesson.entries.length === 0 ? (
+                                <span className="text-slate-300">-</span>
+                              ) : lesson.entries.length === 1 ? (
+                                <div className="space-y-0.5">
+                                  <div className="font-bold text-slate-800 leading-snug">
+                                    {lesson.entries[0].act}
+                                  </div>
+                                  {lesson.entries[0].loc && (
+                                    <div className="text-[10px] text-slate-400 flex items-center justify-center gap-0.5">
+                                      <MapPin size={9} />
+                                      {lesson.entries[0].loc}
+                                    </div>
+                                  )}
+                                  {!lesson.allSame && (
+                                    <div className="text-[9px] text-indigo-500 font-bold">
+                                      ({lesson.entries[0].classes.join(',')})
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="space-y-1 text-left">
+                                  {lesson.entries.map((entry, idx) => (
+                                    <div
+                                      key={idx}
+                                      className="bg-slate-50 border border-slate-100 rounded px-1.5 py-0.5"
+                                    >
+                                      <span className="text-[10px] font-black text-indigo-600 mr-1">
+                                        {entry.classes.join(',')}:
+                                      </span>
+                                      <span className="font-bold text-slate-800">
+                                        {entry.act}
+                                      </span>
+                                      {entry.loc && (
+                                        <span className="text-[10px] text-slate-400 ml-1">
+                                          ({entry.loc})
+                                        </span>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             ))}
           </div>
