@@ -46,7 +46,8 @@ import {
   ArrowLeft,
   Check,
   Grid,
-  Edit3
+  Edit3,
+  Printer
 } from 'lucide-react';
 import { 
   BarChart as RechartBar, 
@@ -100,6 +101,7 @@ import { ClassSettingsModal } from './components/ClassSettingsModal';
 import { ActivityDaySystem } from './components/ActivityDaySystem';
 import { SmartAssignModal, AssignStepId } from './components/SmartAssignModal';
 import { VenueEditorModal } from './components/VenueEditorModal';
+import { DashboardSummaryTables } from './components/DashboardSummaryTables';
 
 // ==========================================
 // SECTION 0: SAFETY & CONFIG
@@ -550,10 +552,10 @@ const DashboardView = ({
   }, [config, activityBoard]);
 
   return (
-    <div className="h-full w-full overflow-y-auto p-6 md:p-8 bg-slate-50">
-      <div className="w-full space-y-6">
+    <div className="h-full w-full overflow-y-auto p-6 md:p-8 bg-slate-50 print:h-auto print:overflow-visible print:p-0 print:bg-white">
+      <div className="w-full space-y-6 print:space-y-0">
         {/* Top Event Name Input */}
-        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-4">
+        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-4 print:hidden">
           <div className="flex items-center gap-3 flex-1 min-w-[260px]">
             <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center flex-shrink-0">
               <FileText size={20} />
@@ -577,7 +579,7 @@ const DashboardView = ({
         </div>
 
         {/* 3 Summary Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 print:hidden">
           {/* Card 1: Staffing Completion % */}
           <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
             <div>
@@ -648,22 +650,43 @@ const DashboardView = ({
           </div>
         </div>
 
-        {/* Event Flow extracted from 整合課表: Per-Grade Tables (Rows: Day 1..X, Cols: L1..LN) */}
-        <div className="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-slate-200">
-          <div className="flex flex-wrap justify-between items-center gap-2 mb-6">
-            <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2">
-              <Calendar className="text-indigo-600" /> {eventTitle}流程
-            </h3>
-            <span className="text-xs text-slate-400 font-bold">
-              按年級分表（橫向 Day 1–Day {config.daysCount} • 縱向 L1–L{config.periodsCount} • 自動由「整合課表」抽取）
-            </span>
+        {/* Event Flow extracted from 整合課表 + Teacher Assignment Table + Recess Duty Table + PDF Export */}
+        <div className="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-slate-200 print:border-0 print:shadow-none print:p-2 print:rounded-none">
+          {/* Print-Only Centered Heading */}
+          <div className="hidden print:block text-center mb-6 pb-3 border-b border-slate-300">
+            <h1 className="text-xl font-black text-slate-900 tracking-wide">
+              香海正覺蓮社佛教正覺蓮社學校
+            </h1>
+            <h2 className="text-2xl font-black text-slate-800 mt-1">
+              {eventTitle}
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap justify-between items-center gap-3 mb-6 print:hidden">
+            <div>
+              <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+                <Calendar className="text-indigo-600" /> {eventTitle}流程
+              </h3>
+              <span className="text-xs text-slate-400 font-bold">
+                按年級分表（橫向 Day 1–Day {config.daysCount} • 縱向 L1–L{config.periodsCount} • 自動由「整合課表」抽取）
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="px-4 py-2 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm"
+              title="於列印視窗選擇「另存為 PDF」即可完整匯出框內全部表格、抬頭與校長簽署欄"
+            >
+              <Printer size={15} />
+              匯出 PDF
+            </button>
           </div>
 
           <div className="space-y-6">
             {gradeFlowTables.map((gt) => (
               <div
                 key={gt.grade}
-                className="rounded-xl border border-slate-200 overflow-hidden shadow-sm"
+                className="rounded-xl border border-slate-200 overflow-hidden shadow-sm print-avoid-break"
               >
                 <div className="bg-indigo-900 text-white px-4 py-2.5 flex items-center justify-between">
                   <span className="font-black text-sm">
@@ -671,8 +694,8 @@ const DashboardView = ({
                   </span>
                   <span className="text-xs opacity-80">{gt.classCount} 班</span>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse table-fixed min-w-[700px] text-xs">
+                <div className="overflow-x-auto print:overflow-visible">
+                  <table className="w-full border-collapse table-fixed min-w-[700px] print:min-w-0 text-xs">
                     <thead>
                       <tr className="bg-slate-100 border-b border-slate-200">
                         <th className="w-20 p-2.5 text-center font-bold text-slate-600 border-r border-slate-200">
@@ -763,6 +786,12 @@ const DashboardView = ({
               </div>
             ))}
           </div>
+
+          <DashboardSummaryTables
+            config={config}
+            staffingState={staffingState}
+            activityBoard={activityBoard}
+          />
         </div>
       </div>
     </div>
@@ -1408,9 +1437,33 @@ const StaffingSystem = ({
     e.preventDefault();
     if (!draggedTeacher) return;
     const { name, fromClass, fromPeriod } = draggedTeacher;
-    if (fromClass === targetClass && fromPeriod === targetPeriod) return;
-    
-    saveHistory(); 
+    if (fromClass === targetClass && fromPeriod === targetPeriod) {
+      setDraggedTeacher(null);
+      return;
+    }
+
+    // Conflict check: prevent same teacher in 2 classes during the same period
+    const currentDaySlots = schedule[activeDay] || [];
+    const conflictSlot = currentDaySlots.find(
+      (s: any) =>
+        s.period === targetPeriod &&
+        s.classId !== targetClass &&
+        !(
+          fromClass !== 'POOL' &&
+          s.classId === fromClass &&
+          s.period === fromPeriod
+        ) &&
+        (s.teachers || []).includes(name)
+    );
+    if (conflictSlot) {
+      alert(
+        `⚠️ 撞堂警告：「${name}」於 ${activeDay} 第 ${targetPeriod} 節已在 ${conflictSlot.classId} 班當值，同一節不可同時編入兩個班別！`
+      );
+      setDraggedTeacher(null);
+      return;
+    }
+
+    saveHistory();
     setSchedule((prev: any) => {
       const dayData = [...(prev[activeDay] || [])];
       // Remove
