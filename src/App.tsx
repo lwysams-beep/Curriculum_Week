@@ -651,7 +651,7 @@ const DashboardView = ({
               <Calendar className="text-indigo-600" /> {eventTitle}流程
             </h3>
             <span className="text-xs text-slate-400 font-bold">
-              按年級分表（縱向 Day 1–Day {config.daysCount} • 橫向 L1–L{config.periodsCount} • 自動由「整合課表」抽取）
+              按年級分表（橫向 Day 1–Day {config.daysCount} • 縱向 L1–L{config.periodsCount} • 自動由「整合課表」抽取）
             </span>
           </div>
 
@@ -671,83 +671,86 @@ const DashboardView = ({
                   <table className="w-full border-collapse table-fixed min-w-[700px] text-xs">
                     <thead>
                       <tr className="bg-slate-100 border-b border-slate-200">
-                        <th className="w-28 p-2.5 text-center font-bold text-slate-600 border-r border-slate-200">
-                          日數
+                        <th className="w-20 p-2.5 text-center font-bold text-slate-600 border-r border-slate-200">
+                          課節
                         </th>
-                        {gt.periods.map((p) => (
+                        {gt.rows.map((dayRow) => (
                           <th
-                            key={p}
-                            className="p-2.5 text-center font-black text-indigo-700 border-r last:border-r-0 border-slate-200"
+                            key={dayRow.dayKey}
+                            className="p-2.5 text-center border-r last:border-r-0 border-slate-200"
                           >
-                            L{p}
+                            <div className="font-black text-indigo-700">
+                              {dayRow.dayKey}
+                            </div>
+                            {dayRow.eventDate && (
+                              <div className="text-[10px] font-medium text-slate-400 mt-0.5">
+                                {dayRow.eventDate}
+                              </div>
+                            )}
                           </th>
                         ))}
                       </tr>
                     </thead>
                     <tbody>
-                      {gt.rows.map((row) => (
+                      {gt.periods.map((p, pIdx) => (
                         <tr
-                          key={row.dayKey}
+                          key={p}
                           className="border-b last:border-b-0 border-slate-200 hover:bg-slate-50/70"
                         >
-                          <td className="p-2.5 text-center bg-slate-50 border-r border-slate-200 align-middle">
-                            <div className="font-black text-slate-800">
-                              {row.dayKey}
-                            </div>
-                            {row.eventDate && (
-                              <div className="text-[10px] text-slate-400 mt-0.5">
-                                {row.eventDate}
-                              </div>
-                            )}
+                          <td className="p-2.5 text-center bg-slate-50 border-r border-slate-200 align-middle font-black text-indigo-700">
+                            L{p}
                           </td>
-                          {row.lessons.map((lesson) => (
-                            <td
-                              key={lesson.period}
-                              className="p-2 border-r last:border-r-0 border-slate-200 align-middle text-center"
-                            >
-                              {lesson.entries.length === 0 ? (
-                                <span className="text-slate-300">-</span>
-                              ) : lesson.entries.length === 1 ? (
-                                <div className="space-y-0.5">
-                                  <div className="font-bold text-slate-800 leading-snug">
-                                    {lesson.entries[0].act}
+                          {gt.rows.map((dayRow) => {
+                            const lesson = dayRow.lessons[pIdx];
+                            return (
+                              <td
+                                key={dayRow.dayKey}
+                                className="p-2 border-r last:border-r-0 border-slate-200 align-middle text-center"
+                              >
+                                {lesson.entries.length === 0 ? (
+                                  <span className="text-slate-300">-</span>
+                                ) : lesson.entries.length === 1 ? (
+                                  <div className="space-y-0.5">
+                                    <div className="font-bold text-slate-800 leading-snug">
+                                      {lesson.entries[0].act}
+                                    </div>
+                                    {lesson.entries[0].loc && (
+                                      <div className="text-[10px] text-slate-400 flex items-center justify-center gap-0.5">
+                                        <MapPin size={9} />
+                                        {lesson.entries[0].loc}
+                                      </div>
+                                    )}
+                                    {!lesson.allSame && (
+                                      <div className="text-[9px] text-indigo-500 font-bold">
+                                        ({lesson.entries[0].classes.join(',')})
+                                      </div>
+                                    )}
                                   </div>
-                                  {lesson.entries[0].loc && (
-                                    <div className="text-[10px] text-slate-400 flex items-center justify-center gap-0.5">
-                                      <MapPin size={9} />
-                                      {lesson.entries[0].loc}
-                                    </div>
-                                  )}
-                                  {!lesson.allSame && (
-                                    <div className="text-[9px] text-indigo-500 font-bold">
-                                      ({lesson.entries[0].classes.join(',')})
-                                    </div>
-                                  )}
-                                </div>
-                              ) : (
-                                <div className="space-y-1 text-left">
-                                  {lesson.entries.map((entry, idx) => (
-                                    <div
-                                      key={idx}
-                                      className="bg-slate-50 border border-slate-100 rounded px-1.5 py-0.5"
-                                    >
-                                      <span className="text-[10px] font-black text-indigo-600 mr-1">
-                                        {entry.classes.join(',')}:
-                                      </span>
-                                      <span className="font-bold text-slate-800">
-                                        {entry.act}
-                                      </span>
-                                      {entry.loc && (
-                                        <span className="text-[10px] text-slate-400 ml-1">
-                                          ({entry.loc})
+                                ) : (
+                                  <div className="space-y-1 text-left">
+                                    {lesson.entries.map((entry, idx) => (
+                                      <div
+                                        key={idx}
+                                        className="bg-slate-50 border border-slate-100 rounded px-1.5 py-0.5"
+                                      >
+                                        <span className="text-[10px] font-black text-indigo-600 mr-1">
+                                          {entry.classes.join(',')}:
                                         </span>
-                                      )}
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </td>
-                          ))}
+                                        <span className="font-bold text-slate-800">
+                                          {entry.act}
+                                        </span>
+                                        {entry.loc && (
+                                          <span className="text-[10px] text-slate-400 ml-1">
+                                            ({entry.loc})
+                                          </span>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </td>
+                            );
+                          })}
                         </tr>
                       ))}
                     </tbody>
