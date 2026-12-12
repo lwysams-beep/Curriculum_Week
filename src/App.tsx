@@ -71,6 +71,7 @@ import {
   SysConfig,
   StaffingState,
   ActivityDayData,
+  VenueOccupyInfo,
   SavePayload,
   SaveRecord,
   STAFFING_LEVELS as MANAGER_STAFFING_LEVELS,
@@ -413,12 +414,14 @@ const DashboardView = ({
   onUpdateEventName,
   staffingState,
   venueSchedule,
+  venueOccupied,
   activityBoard,
 }: {
   config: SysConfig;
   onUpdateEventName: (name: string) => void;
   staffingState: StaffingState;
   venueSchedule: Record<string, any>;
+  venueOccupied: Record<string, Record<string, Record<number, VenueOccupyInfo>>>;
   activityBoard: Record<string, ActivityDayData>;
 }) => {
   const today = new Date();
@@ -462,13 +465,14 @@ const DashboardView = ({
       venues.forEach((v) => {
         for (let p = 1; p <= config.periodsCount; p++) {
           const list = venueSchedule[dayKey]?.[v]?.[p] || [];
-          if (list.length > 0) filledSlots++;
+          const isOccupied = Boolean(venueOccupied[dayKey]?.[v]?.[p]?.occupied);
+          if (list.length > 0 || isOccupied) filledSlots++;
         }
       });
     }
     const percent = totalSlots > 0 ? Math.round((filledSlots / totalSlots) * 100) : 0;
     return { percent, filledSlots, totalSlots, venueCount: venues.length };
-  }, [config, venueSchedule]);
+  }, [config, venueSchedule, venueOccupied]);
 
   // 3. 按年級分表（縱向 Day 1 ~ Day X，橫向 L1 ~ L{N}，由整合課表抽取）
   const GRADE_ZH_LABELS: Record<string, string> = {
@@ -770,12 +774,23 @@ const VenueAllocationSystem = ({
   activeDay,
   schedule,
   setSchedule,
+  venueOccupied,
+  setVenueOccupied,
   onOpenVenueEditor,
 }: {
   config: SysConfig;
   activeDay: string;
   schedule: Record<string, any>;
   setSchedule: (updater: any, markDirty?: boolean) => void;
+  venueOccupied: Record<string, Record<string, Record<number, VenueOccupyInfo>>>;
+  setVenueOccupied: (
+    updater:
+      | Record<string, Record<string, Record<number, VenueOccupyInfo>>>
+      | ((
+          prev: Record<string, Record<string, Record<number, VenueOccupyInfo>>>
+        ) => Record<string, Record<string, Record<number, VenueOccupyInfo>>>),
+    markDirty?: boolean
+  ) => void;
   onOpenVenueEditor: () => void;
 }) => {
   const VENUES = useMemo(() => getEffectiveVenues(config), [config]);
@@ -831,23 +846,51 @@ const VenueAllocationSystem = ({
       return { ...prev, [dayKey]: newDaySched };
     });
   };
+
+  const handleToggleOccupy = (venue: string, period: number, occupied: boolean) => {
+    setVenueOccupied((prev) => {
+      const dayObj = { ...(prev[activeDay] || {}) };
+      const venueObj = { ...(dayObj[venue] || {}) };
+      const prevInfo = venueObj[period] || { occupied: false, note: '' };
+      venueObj[period] = { ...prevInfo, occupied };
+      dayObj[venue] = venueObj;
+      return { ...prev, [activeDay]: dayObj };
+    });
+  };
+
+  const handleOccupyNoteChange = (venue: string, period: number, note: string) => {
+    setVenueOccupied((prev) => {
+      const dayObj = { ...(prev[activeDay] || {}) };
+      const venueObj = { ...(dayObj[venue] || {}) };
+      const prevInfo = venueObj[period] || { occupied: true, note: '' };
+      venueObj[period] = { ...prevInfo, occupied: true, note };
+      dayObj[venue] = venueObj;
+      return { ...prev, [activeDay]: dayObj };
+    });
+  };
   
   const handleExportCSV = () => {
-    const headers = ['Day', 'Venue', 'Period', 'Classes'];
+    const headers = ['Day', 'Venue', 'Period', 'Classes', 'Occupied', 'Note'];
     const rows = [headers];
     
     for (let d = 1; d <= config.daysCount; d++) {
         const dKey = `Day ${d}`;
-        if(schedule[dKey]) {
-             VENUES.forEach(v => {
-                 for(let p=1; p<=config.periodsCount; p++) {
-                     const classes = schedule[dKey][v]?.[p] || [];
-                     if(classes.length > 0) {
-                         rows.push([dKey, v, `Period ${p}`, classes.join('; ')]);
-                     }
-                 }
-             });
-        }
+        VENUES.forEach(v => {
+            for(let p=1; p<=config.periodsCount; p++) {
+                const classes = schedule[dKey]?.[v]?.[p] || [];
+                const occ = venueOccupied[dKey]?.[v]?.[p];
+                if(classes.length > 0 || occ?.occupied) {
+                    rows.push([
+                      dKey,
+                      v,
+                      `Period ${p}`,
+                      classes.join('; '),
+                      occ?.occupied ? 'Yes' : '',
+                      occ?.note || '',
+                    ]);
+                }
+            }
+        });
     }
     
     const csvContent = "data:text/csv;charset=utf-8," + rows.map(e => e.join(",")).join("\n");
@@ -892,10 +935,48 @@ const VenueAllocationSystem = ({
               <div key={venue} className="mb-8 last:mb-0">
                 <div className="bg-slate-100 p-3 border-b border-slate-200 font-bold text-slate-700 flex items-center gap-2 sticky top-0"><MapPin size={18} className="text-indigo-600"/> {venue}</div>
                 <div className="grid" style={{ gridTemplateColumns: `repeat(${config.periodsCount}, 1fr)` }}>
-                  {Array.from({ length: config.periodsCount }, (_, i) => i + 1).map(p => (
-                    <div key={p} className="border-r border-b border-slate-200 min-h-[120px] p-2 bg-slate-50/30" onDragOver={(e) => e.preventDefault()} onDrop={(e) => handleDrop(e, venue, p)}>
-                      <div className="text-xs font-bold text-slate-400 mb-2 text-center">第 {p} 節</div>
-                      <div className="flex flex-wrap gap-1">
+                  {Array.from({ length: config.periodsCount }, (_, i) => i + 1).map(p => {
+                    const occInfo = venueOccupied[activeDay]?.[venue]?.[p] || { occupied: false, note: '' };
+                    return (
+                    <div
+                      key={p}
+                      className={`border-r border-b border-slate-200 min-h-[130px] p-2 transition-colors flex flex-col gap-1.5 ${
+                        occInfo.occupied ? 'bg-amber-50/70' : 'bg-slate-50/30'
+                      }`}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => handleDrop(e, venue, p)}
+                    >
+                      <div className="flex items-center justify-between gap-1 border-b border-slate-200/70 pb-1">
+                        <span className="text-xs font-bold text-slate-500">第 {p} 節</span>
+                        <label
+                          className={`inline-flex items-center gap-1 text-[10px] font-bold cursor-pointer select-none px-1.5 py-0.5 rounded ${
+                            occInfo.occupied
+                              ? 'bg-amber-200/80 text-amber-900'
+                              : 'text-slate-400 hover:text-slate-600'
+                          }`}
+                          title="勾選表示此時段已被佔用並可填寫備註"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={occInfo.occupied}
+                            onChange={(e) => handleToggleOccupy(venue, p, e.target.checked)}
+                            className="accent-amber-600 w-3 h-3 cursor-pointer"
+                          />
+                          <span>Occupy</span>
+                        </label>
+                      </div>
+
+                      {occInfo.occupied && (
+                        <input
+                          type="text"
+                          value={occInfo.note}
+                          onChange={(e) => handleOccupyNoteChange(venue, p, e.target.value)}
+                          placeholder="填寫標示（例：P4 LAOH）"
+                          className="w-full text-[11px] font-bold text-amber-900 bg-white border border-amber-300 rounded px-1.5 py-1 outline-none focus:border-amber-500 placeholder:font-normal placeholder:text-amber-400"
+                        />
+                      )}
+
+                      <div className="flex flex-wrap gap-1 flex-1 content-start">
                         {schedule[activeDay]?.[venue]?.[p]?.map((cls: string) => {
                           const isRelevant = activeGradeFilter === 'ALL' || cls.startsWith(activeGradeFilter.replace('P',''));
                           return (
@@ -907,7 +988,8 @@ const VenueAllocationSystem = ({
                         })}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             ))}
@@ -2005,6 +2087,7 @@ const AppContent = () => {
   const [activeDay, setActiveDay] = useState('Day 1');
   const [staffingState, setStaffingStateRaw] = useState<StaffingState>(() => createDefaultStaffingState());
   const [venueSchedule, setVenueScheduleRaw] = useState<Record<string, any>>({});
+  const [venueOccupied, setVenueOccupiedRaw] = useState<Record<string, Record<string, Record<number, VenueOccupyInfo>>>>({});
   const [activityBoard, setActivityBoardRaw] = useState<Record<string, ActivityDayData>>({});
   const [isTwoWaySynced, setIsTwoWaySynced] = useState(false);
 
@@ -2268,6 +2351,23 @@ const AppContent = () => {
     });
   };
 
+  const setVenueOccupied = (
+    updater:
+      | Record<string, Record<string, Record<number, VenueOccupyInfo>>>
+      | ((
+          prev: Record<string, Record<string, Record<number, VenueOccupyInfo>>>
+        ) => Record<string, Record<string, Record<number, VenueOccupyInfo>>>),
+    markDirty = true
+  ) => {
+    setVenueOccupiedRaw((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      if (next !== prev && markDirty) {
+        setHasUnsavedChanges(true);
+      }
+      return next;
+    });
+  };
+
   const syncRecordToCloud = async (record: SaveRecord) => {
     if (!isFirebaseReady || !db) return false;
     try {
@@ -2296,6 +2396,7 @@ const AppContent = () => {
     activeTab,
     staffing: staffingState,
     venueSchedule,
+    venueOccupied,
     activityBoard,
     isTwoWaySynced,
   });
@@ -2306,6 +2407,7 @@ const AppContent = () => {
     setActiveTab('dashboard');
     setStaffingStateRaw(createDefaultStaffingState());
     setVenueScheduleRaw({});
+    setVenueOccupiedRaw({});
     setActivityBoardRaw({});
     setIsTwoWaySynced(false);
     setActiveSaveId(null);
@@ -2324,6 +2426,7 @@ const AppContent = () => {
       ...(payload.staffing || {}),
     });
     setVenueScheduleRaw(payload.venueSchedule || {});
+    setVenueOccupiedRaw(payload.venueOccupied || {});
     setActivityBoardRaw(payload.activityBoard || {});
     setIsTwoWaySynced(Boolean(payload.isTwoWaySynced));
     setActiveSaveId(save.id);
@@ -2586,6 +2689,20 @@ const AppContent = () => {
       return next;
     });
 
+    setVenueOccupied((prev) => {
+      const next: Record<string, Record<string, Record<number, VenueOccupyInfo>>> = {};
+      Object.entries(prev).forEach(([dayKey, oldDay]) => {
+        next[dayKey] = {};
+        Object.entries(oldDay || {}).forEach(([oldV, periodsObj]) => {
+          const targetV = renameMap[oldV] || oldV;
+          if (venueSet.has(targetV)) {
+            next[dayKey][targetV] = periodsObj;
+          }
+        });
+      });
+      return next;
+    });
+
     if (Object.keys(renameMap).length > 0) {
       setActivityBoard((prev) => {
         const next: Record<string, ActivityDayData> = {};
@@ -2736,6 +2853,7 @@ const AppContent = () => {
               onUpdateEventName={handleUpdateEventName}
               staffingState={staffingState}
               venueSchedule={venueSchedule}
+              venueOccupied={venueOccupied}
               activityBoard={activityBoard}
             />
           )}
@@ -2760,6 +2878,8 @@ const AppContent = () => {
               activeDay={activeDay}
               schedule={venueSchedule}
               setSchedule={setVenueSchedule}
+              venueOccupied={venueOccupied}
+              setVenueOccupied={setVenueOccupied}
               onOpenVenueEditor={() => setShowVenueEditorModal(true)}
             />
           )}

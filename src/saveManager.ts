@@ -345,12 +345,18 @@ export interface ActivityDayData {
   dutySchedule?: DayDutySchedule;
 }
 
+export interface VenueOccupyInfo {
+  occupied: boolean;
+  note: string;
+}
+
 export interface SavePayload {
   sysConfig: SysConfig;
   activeDay: string;
   activeTab: string;
   staffing: StaffingState;
   venueSchedule: Record<string, any>;
+  venueOccupied?: Record<string, Record<string, Record<number, VenueOccupyInfo>>>;
   activityBoard?: Record<string, ActivityDayData>;
   isTwoWaySynced?: boolean;
 }
