@@ -955,89 +955,224 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
                               {Array.from(
                                 { length: config.periodsCount },
                                 (_, i) => i + 1
-                              ).map((p) => (
-                                <React.Fragment key={p}>
-                                  {dData.recessBeforePeriods.includes(p) && (
-                                    <tr className="bg-slate-200/80 border-b border-slate-300">
-                                      <td className="p-1 text-center text-[11px] font-bold text-slate-600 border-r border-slate-300">
-                                        小息
-                                      </td>
-                                      <td
-                                        colSpan={classes.length}
-                                        className="p-1 text-center text-[11px] font-bold tracking-[0.25em] text-slate-600"
-                                      >
-                                        RECESS
-                                      </td>
-                                    </tr>
-                                  )}
-                                  <tr className="border-b last:border-b-0 border-slate-200">
-                                    <td className="p-2 text-center text-xs font-bold text-slate-600 bg-slate-50 border-r border-slate-300">
-                                      第 {p} 節
-                                    </td>
-                                    {classes.map((cls, cIdx) => {
-                                      const cell = dData.cells[`${cls}_${p}`];
-                                      const perimeterStyle =
-                                        getCellPerimeterStyle(
-                                          dData,
-                                          classes,
-                                          cIdx,
-                                          p
-                                        );
-                                      return (
-                                        <td
-                                          key={cls}
-                                          style={perimeterStyle}
-                                          onClick={
-                                            interactive
-                                              ? () => handleOpenCellModal(cls, p)
-                                              : undefined
-                                          }
-                                          className={`p-1.5 border border-slate-200 h-20 align-middle text-center ${
-                                            interactive
-                                              ? 'cursor-pointer hover:bg-amber-50/70 transition-colors'
-                                              : ''
-                                          }`}
-                                        >
-                                          {cell ? (
-                                            <div className="flex flex-col items-center justify-center gap-0.5 h-full">
-                                              {cell.loc && (
-                                                <span className="text-[10px] text-slate-400 flex items-center gap-0.5">
-                                                  <MapPin size={9} />
-                                                  {cell.loc}
-                                                </span>
-                                              )}
-                                              <span className="text-xs font-bold text-slate-800 line-clamp-2 leading-tight">
-                                                {cell.act}
-                                              </span>
-                                              <span
-                                                className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-dashed border-indigo-200 px-1.5 py-0.5 rounded mt-0.5 print:border-0 print:bg-transparent print:text-slate-900"
-                                                title={cell.teachers.join('、')}
-                                              >
-                                                {cell.teachers.length > 0
-                                                  ? cell.teachers
-                                                      .map((t) =>
-                                                        getTeacherShortName(
-                                                          t,
-                                                          staffingState.teacherDetails
-                                                        )
-                                                      )
-                                                      .join('、')
-                                                  : interactive
-                                                  ? '+ 老師'
-                                                  : ''}
-                                              </span>
-                                            </div>
-                                          ) : interactive ? (
-                                            <span className="text-[10px] text-slate-300 hover:text-indigo-400">
-                                              + 設定
-                                            </span>
-                                          ) : null}
+                              ).map((p) => {
+                                const getFullGradeInfo = (period: number) => {
+                                  if (classes.length <= 1 || period < 1 || period > config.periodsCount) {
+                                    return null;
+                                  }
+                                  const first = dData.cells[`${classes[0]}_${period}`];
+                                  const firstAct = first?.act?.trim() || '';
+                                  if (!firstAct) return null;
+                                  const firstLoc = first?.loc?.trim() || '';
+                                  const allSame = classes.every((c) => {
+                                    const cell = dData.cells[`${c}_${period}`];
+                                    return (
+                                      (cell?.act?.trim() || '') === firstAct &&
+                                      (cell?.loc?.trim() || '') === firstLoc
+                                    );
+                                  });
+                                  return allSame ? { act: firstAct, loc: firstLoc } : null;
+                                };
+
+                                const fullGradeInfo = getFullGradeInfo(p);
+                                const prevFullGrade = getFullGradeInfo(p - 1);
+                                const nextFullGrade = getFullGradeInfo(p + 1);
+                                const hasRecessAbove = dData.recessBeforePeriods.includes(p);
+                                const hasRecessBelow = dData.recessBeforePeriods.includes(p + 1);
+
+                                const sameFullPrev = Boolean(
+                                  fullGradeInfo &&
+                                    prevFullGrade &&
+                                    prevFullGrade.act === fullGradeInfo.act &&
+                                    prevFullGrade.loc === fullGradeInfo.loc &&
+                                    !hasRecessAbove
+                                );
+                                const sameFullNext = Boolean(
+                                  fullGradeInfo &&
+                                    nextFullGrade &&
+                                    nextFullGrade.act === fullGradeInfo.act &&
+                                    nextFullGrade.loc === fullGradeInfo.loc &&
+                                    !hasRecessBelow
+                                );
+
+                                const showFullGradeBanner = Boolean(
+                                  fullGradeInfo && !sameFullPrev
+                                );
+                                const thick = '2.5px solid #0f172a';
+                                const thin = '1px solid #e2e8f0';
+
+                                return (
+                                  <React.Fragment key={p}>
+                                    {hasRecessAbove && (
+                                      <tr className="bg-slate-200/80 border-b border-slate-300">
+                                        <td className="p-1 text-center text-[11px] font-bold text-slate-600 border-r border-slate-300">
+                                          小息
                                         </td>
-                                      );
-                                    })}
-                                  </tr>
-                                </React.Fragment>
-                              ))}
+                                        <td
+                                          colSpan={classes.length}
+                                          className="p-1 text-center text-[11px] font-bold tracking-[0.25em] text-slate-600"
+                                        >
+                                          RECESS
+                                        </td>
+                                      </tr>
+                                    )}
+
+                                    {fullGradeInfo ? (
+                                      <>
+                                        {showFullGradeBanner && (
+                                          <tr className="bg-indigo-50/40 print:bg-slate-50/60">
+                                            <td
+                                              rowSpan={2}
+                                              className="p-2 text-center text-xs font-bold text-slate-600 bg-slate-50 border-r border-b border-slate-300 align-middle"
+                                            >
+                                              第 {p} 節
+                                            </td>
+                                            <td
+                                              colSpan={classes.length}
+                                              style={{
+                                                borderTop: thick,
+                                                borderLeft: thick,
+                                                borderRight: thick,
+                                                borderBottom: '1px dashed #cbd5e1',
+                                              }}
+                                              className="px-3 py-2 text-center"
+                                            >
+                                              <div className="flex flex-wrap items-center justify-center gap-2">
+                                                <span className="text-sm font-black text-slate-900">
+                                                  {fullGradeInfo.act}
+                                                </span>
+                                                {fullGradeInfo.loc && (
+                                                  <span className="inline-flex items-center gap-0.5 text-xs font-bold text-indigo-700 bg-white border border-indigo-200 px-2 py-0.5 rounded-full print:border-slate-400 print:text-slate-700">
+                                                    <MapPin size={11} />
+                                                    {fullGradeInfo.loc}
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        )}
+                                        <tr className="border-b last:border-b-0 border-slate-200">
+                                          {!showFullGradeBanner && (
+                                            <td className="p-2 text-center text-xs font-bold text-slate-600 bg-slate-50 border-r border-slate-300">
+                                              第 {p} 節
+                                            </td>
+                                          )}
+                                          {classes.map((cls, cIdx) => {
+                                            const cell = dData.cells[`${cls}_${p}`];
+                                            return (
+                                              <td
+                                                key={cls}
+                                                style={{
+                                                  borderTop: showFullGradeBanner ? 'none' : thin,
+                                                  borderBottom: sameFullNext ? thin : thick,
+                                                  borderLeft: cIdx === 0 ? thick : thin,
+                                                  borderRight:
+                                                    cIdx === classes.length - 1 ? thick : thin,
+                                                }}
+                                                onClick={
+                                                  interactive
+                                                    ? () => handleOpenCellModal(cls, p)
+                                                    : undefined
+                                                }
+                                                className={`p-1.5 h-11 align-middle text-center ${
+                                                  interactive
+                                                    ? 'cursor-pointer hover:bg-amber-50/70 transition-colors'
+                                                    : ''
+                                                }`}
+                                              >
+                                                <span
+                                                  className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-dashed border-indigo-200 px-1.5 py-0.5 rounded print:border-0 print:bg-transparent print:text-slate-900"
+                                                  title={cell?.teachers?.join('、') || ''}
+                                                >
+                                                  {cell && cell.teachers.length > 0
+                                                    ? cell.teachers
+                                                        .map((t) =>
+                                                          getTeacherShortName(
+                                                            t,
+                                                            staffingState.teacherDetails
+                                                          )
+                                                        )
+                                                        .join('、')
+                                                    : interactive
+                                                    ? '+ 老師'
+                                                    : ''}
+                                                </span>
+                                              </td>
+                                            );
+                                          })}
+                                        </tr>
+                                      </>
+                                    ) : (
+                                      <tr className="border-b last:border-b-0 border-slate-200">
+                                        <td className="p-2 text-center text-xs font-bold text-slate-600 bg-slate-50 border-r border-slate-300">
+                                          第 {p} 節
+                                        </td>
+                                        {classes.map((cls, cIdx) => {
+                                          const cell = dData.cells[`${cls}_${p}`];
+                                          const perimeterStyle =
+                                            getCellPerimeterStyle(
+                                              dData,
+                                              classes,
+                                              cIdx,
+                                              p
+                                            );
+                                          return (
+                                            <td
+                                              key={cls}
+                                              style={perimeterStyle}
+                                              onClick={
+                                                interactive
+                                                  ? () => handleOpenCellModal(cls, p)
+                                                  : undefined
+                                              }
+                                              className={`p-1.5 border border-slate-200 h-20 align-middle text-center ${
+                                                interactive
+                                                  ? 'cursor-pointer hover:bg-amber-50/70 transition-colors'
+                                                  : ''
+                                              }`}
+                                            >
+                                              {cell ? (
+                                                <div className="flex flex-col items-center justify-center gap-0.5 h-full">
+                                                  {cell.loc && (
+                                                    <span className="text-[10px] text-slate-400 flex items-center gap-0.5">
+                                                      <MapPin size={9} />
+                                                      {cell.loc}
+                                                    </span>
+                                                  )}
+                                                  <span className="text-xs font-bold text-slate-800 line-clamp-2 leading-tight">
+                                                    {cell.act}
+                                                  </span>
+                                                  <span
+                                                    className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-dashed border-indigo-200 px-1.5 py-0.5 rounded mt-0.5 print:border-0 print:bg-transparent print:text-slate-900"
+                                                    title={cell.teachers.join('、')}
+                                                  >
+                                                    {cell.teachers.length > 0
+                                                      ? cell.teachers
+                                                          .map((t) =>
+                                                            getTeacherShortName(
+                                                              t,
+                                                              staffingState.teacherDetails
+                                                            )
+                                                          )
+                                                          .join('、')
+                                                      : interactive
+                                                      ? '+ 老師'
+                                                      : ''}
+                                                  </span>
+                                                </div>
+                                              ) : interactive ? (
+                                                <span className="text-[10px] text-slate-300 hover:text-indigo-400">
+                                                  + 設定
+                                                </span>
+                                              ) : null}
+                                            </td>
+                                          );
+                                        })}
+                                      </tr>
+                                    )}
+                                  </React.Fragment>
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>
