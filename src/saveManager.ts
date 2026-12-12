@@ -1,5 +1,7 @@
 export const STAFFING_LEVELS = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6'] as const;
 
+export const DEFAULT_VENUES: string[] = ['禮堂', '雨天操場'];
+
 export const DEFAULT_GRADE_CLASSES: Record<string, string[]> = {
   P1: ['1A', '1B', '1C', '1D'],
   P2: ['2A', '2B', '2C', '2D', '2E'],
@@ -14,7 +16,16 @@ export interface SysConfig {
   daysCount: number;
   periodsCount: number;
   startDate: string;
+  eventName?: string;
+  venues?: string[];
   gradeClasses?: Record<string, string[]>;
+}
+
+export function getEffectiveVenues(config?: Pick<SysConfig, 'venues'> | null): string[] {
+  if (Array.isArray(config?.venues) && config.venues.length > 0) {
+    return [...config.venues];
+  }
+  return [...DEFAULT_VENUES];
 }
 
 export function getEffectiveGradeClasses(config?: Pick<SysConfig, 'gradeClasses'> | null): Record<string, string[]> {
@@ -74,6 +85,250 @@ export interface StaffingState {
   assignOrder?: ('class_head' | 'subject_teacher' | 'cross_fill')[];
 }
 
+export type DutySlotKey = 'recess1' | 'recess2' | 'lunch2';
+
+export interface DutySlotMeta {
+  key: DutySlotKey;
+  label: string;
+  time: string;
+  posts: string[];
+  remark?: string;
+}
+
+export const DUTY_SLOTS: DutySlotMeta[] = [
+  {
+    key: 'recess1',
+    label: '小息一',
+    time: '09:45-10:00',
+    posts: ['6樓', '5樓', '4樓', '3樓', '2樓', '1樓前後梯', '地下'],
+  },
+  {
+    key: 'recess2',
+    label: '小息二',
+    time: '11:10-11:25',
+    posts: ['6樓', '5樓', '4樓', '3樓', '2樓', '1樓前後梯', '地下'],
+    remark: '【小息】一樓(1/F)當值安排：首5分鐘於前梯值守，小息結束前5分鐘則轉往後梯。',
+  },
+  {
+    key: 'lunch2',
+    label: '午膳二',
+    time: '13:05-13:35',
+    posts: ['6樓', '5樓', '4樓', '3樓', '2樓', '地下'],
+    remark: '【午膳二】地下當值崗位：(1)在新翼操場當值(AI驛站)、(2)花園及玻璃門、(3)操場',
+  },
+];
+
+// Preset weekday duty tables transcribed from school PDF (1=星期一 .. 5=星期五)
+export const DEFAULT_WEEKDAY_DUTIES: Record<
+  number,
+  Record<DutySlotKey, Record<string, string[]>>
+> = {
+  1: {
+    recess1: {
+      '6樓': ['榮', '文'],
+      '5樓': ['俞', '菁'],
+      '4樓': ['晴', '廖'],
+      '3樓': ['珊'],
+      '2樓': ['杰', '慧'],
+      '1樓前後梯': ['淑'],
+      '地下': ['殷', '欣'],
+    },
+    recess2: {
+      '6樓': ['榮', '呂'],
+      '5樓': ['晴', '紫'],
+      '4樓': ['鈴', '丁'],
+      '3樓': ['馨'],
+      '2樓': ['容', '秦'],
+      '1樓前後梯': ['徐'],
+      '地下': ['穎', '殷'],
+    },
+    lunch2: {
+      '6樓': ['嘉', '楊'],
+      '5樓': ['盈', '沈'],
+      '4樓': ['禮', '安'],
+      '3樓': ['綺', '欣'],
+      '2樓': ['妤', '梁'],
+      '地下': ['(1)鈴', '(2)學', '(3)淑'],
+    },
+  },
+  2: {
+    recess1: {
+      '6樓': ['瑋', '芳'],
+      '5樓': ['多', '晴'],
+      '4樓': ['廖', '榮'],
+      '3樓': ['雅'],
+      '2樓': ['菁', '容'],
+      '1樓前後梯': ['淑'],
+      '地下': ['穎', '欣'],
+    },
+    recess2: {
+      '6樓': ['徐', '呂'],
+      '5樓': ['紫', '燕'],
+      '4樓': ['丁', '榮'],
+      '3樓': ['懿'],
+      '2樓': ['容', '雅'],
+      '1樓前後梯': ['麗'],
+      '地下': ['鈴', '賢'],
+    },
+    lunch2: {
+      '6樓': ['綺', '文'],
+      '5樓': ['珊', '禮'],
+      '4樓': ['丁', '沈'],
+      '3樓': ['懿', '盈'],
+      '2樓': ['學', '梁'],
+      '地下': ['(1)穎', '(2)蔡', '(3)嘉'],
+    },
+  },
+  3: {
+    recess1: {
+      '6樓': ['珮', '詩'],
+      '5樓': ['菁', '呂'],
+      '4樓': ['紫', '健'],
+      '3樓': ['兒'],
+      '2樓': ['容', '杰'],
+      '1樓前後梯': ['榮'],
+      '地下': ['徐', '蔡'],
+    },
+    recess2: {
+      '6樓': ['馨', '慧'],
+      '5樓': ['淇', '瑋'],
+      '4樓': ['丁', '呂'],
+      '3樓': ['蘇'],
+      '2樓': ['杰', '珮'],
+      '1樓前後梯': ['俞'],
+      '地下': ['穎', '楊'],
+    },
+    lunch2: {
+      '6樓': ['學', '馬'],
+      '5樓': ['浩', '綺'],
+      '4樓': ['文', '欣'],
+      '3樓': ['禮', '燕'],
+      '2樓': ['妤', '梁'],
+      '地下': ['(1)鈴', '(2)蔡', '(3)嘉'],
+    },
+  },
+  4: {
+    recess1: {
+      '6樓': ['珮', '婉'],
+      '5樓': ['淇', '謙'],
+      '4樓': ['嘉', '呂'],
+      '3樓': ['蔡'],
+      '2樓': ['慧', '俞'],
+      '1樓前後梯': ['多'],
+      '地下': ['穎', '殷'],
+    },
+    recess2: {
+      '6樓': ['雅', '蔡'],
+      '5樓': ['麗', '晴'],
+      '4樓': ['丁', '廖'],
+      '3樓': ['淑'],
+      '2樓': ['呂', '菁'],
+      '1樓前後梯': ['娜'],
+      '地下': ['穎', '徐'],
+    },
+    lunch2: {
+      '6樓': ['馬', '浩'],
+      '5樓': ['珊', '懿'],
+      '4樓': ['楊', '欣'],
+      '3樓': ['安', '沈'],
+      '2樓': ['妤', '梁'],
+      '地下': ['(1)穎', '(2)燕', '(3)文'],
+    },
+  },
+  5: {
+    recess1: {
+      '6樓': ['靖', '馨'],
+      '5樓': ['鄺', '浩'],
+      '4樓': ['蔡', '芳'],
+      '3樓': ['淑'],
+      '2樓': ['婉', '雅'],
+      '1樓前後梯': ['殷'],
+      '地下': ['鈴', '徐'],
+    },
+    recess2: {
+      '6樓': ['淇', '浩'],
+      '5樓': ['徐', '謙'],
+      '4樓': ['晴', '蘇'],
+      '3樓': ['書'],
+      '2樓': ['珮', '慧'],
+      '1樓前後梯': ['懿'],
+      '地下': ['鈴', '紫'],
+    },
+    lunch2: {
+      '6樓': ['浩', '馬'],
+      '5樓': ['珊', '綺'],
+      '4樓': ['沈', '懿'],
+      '3樓': ['燕', '鈴'],
+      '2樓': ['盈', '梁'],
+      '地下': ['(1)穎', '(2)安', '(3)楊'],
+    },
+  },
+};
+
+export interface DayDutySchedule {
+  weekday: number; // 1 (Mon) to 5 (Fri)
+  overloadThreshold: number; // default 5
+  slots: Record<DutySlotKey, Record<string, string[]>>;
+}
+
+export function getWeekdayFromDate(dateStr: string): number {
+  try {
+    const match = dateStr.match(/\d{4}-\d{2}-\d{2}/);
+    const d = new Date(match ? match[0] : dateStr);
+    if (isNaN(d.getTime())) return 1;
+    const day = d.getDay(); // 0=Sun, 1=Mon..5=Fri, 6=Sat
+    if (day >= 1 && day <= 5) return day;
+    return 1;
+  } catch {
+    return 1;
+  }
+}
+
+export function createDefaultDutySchedule(weekday: number, overloadThreshold = 5): DayDutySchedule {
+  const safeDay = weekday >= 1 && weekday <= 5 ? weekday : 1;
+  return {
+    weekday: safeDay,
+    overloadThreshold,
+    slots: JSON.parse(JSON.stringify(DEFAULT_WEEKDAY_DUTIES[safeDay])),
+  };
+}
+
+export function getTeacherShortName(
+  name: string,
+  teacherDetails?: Record<string, { job: string; short: string }>
+): string {
+  if (!name) return '';
+  return teacherDetails?.[name]?.short?.trim() || name;
+}
+
+export function stripDutyPrefix(entry: string): { prefix: string; token: string } {
+  const m = entry.trim().match(/^(\(\d+\))(.*)$/);
+  if (m) return { prefix: m[1], token: m[2].trim() };
+  return { prefix: '', token: entry.trim() };
+}
+
+export function resolveDutyEntryToTeacher(
+  entry: string,
+  teacherList: string[],
+  teacherDetails: Record<string, { job: string; short: string }>
+): { fullName: string | null; shortName: string; prefix: string } {
+  const { prefix, token } = stripDutyPrefix(entry);
+  if (teacherList.includes(token)) {
+    return {
+      fullName: token,
+      shortName: getTeacherShortName(token, teacherDetails),
+      prefix,
+    };
+  }
+  const matched = teacherList.find(
+    (t) => teacherDetails[t]?.short?.trim() === token
+  );
+  if (matched) {
+    return { fullName: matched, shortName: token, prefix };
+  }
+  return { fullName: null, shortName: token, prefix };
+}
+
 export interface ActivityCell {
   act: string;
   loc: string;
@@ -85,6 +340,7 @@ export interface ActivityDayData {
   eventDate: string;
   recessBeforePeriods: number[];
   cells: Record<string, ActivityCell>;
+  dutySchedule?: DayDutySchedule;
 }
 
 export interface SavePayload {

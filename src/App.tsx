@@ -45,7 +45,8 @@ import {
   Plus,
   ArrowLeft,
   Check,
-  Grid
+  Grid,
+  Edit3
 } from 'lucide-react';
 import { 
   BarChart as RechartBar, 
@@ -73,6 +74,7 @@ import {
   SavePayload,
   SaveRecord,
   STAFFING_LEVELS as MANAGER_STAFFING_LEVELS,
+  getEffectiveVenues,
   getEffectiveGradeClasses,
   getClassesForConfig,
   getAllConfiguredClasses,
@@ -96,6 +98,7 @@ import {
 import { ClassSettingsModal } from './components/ClassSettingsModal';
 import { ActivityDaySystem } from './components/ActivityDaySystem';
 import { SmartAssignModal, AssignStepId } from './components/SmartAssignModal';
+import { VenueEditorModal } from './components/VenueEditorModal';
 
 // ==========================================
 // SECTION 0: SAFETY & CONFIG
@@ -405,7 +408,19 @@ const SetupWizard = ({
   );
 };
 
-const DashboardView = ({ config }: any) => {
+const DashboardView = ({
+  config,
+  onUpdateEventName,
+  staffingState,
+  venueSchedule,
+  activityBoard,
+}: {
+  config: SysConfig;
+  onUpdateEventName: (name: string) => void;
+  staffingState: StaffingState;
+  venueSchedule: Record<string, any>;
+  activityBoard: Record<string, ActivityDayData>;
+}) => {
   const today = new Date();
   const start = new Date(config.startDate);
   // @ts-ignore
@@ -414,18 +429,184 @@ const DashboardView = ({ config }: any) => {
   const countdownText = diffDays > 0 ? `${diffDays} 天` : (diffDays === 0 ? "今天！" : "已開始");
   const countdownColor = diffDays <= 3 ? "text-red-500" : "text-white";
 
+  const eventTitle = (config.eventName || '').trim() || '課程統整周';
+
+  // 1. 人手分配完成度 (%)
+  const staffingStats = useMemo(() => {
+    const activeClasses = getClassesForConfig(config);
+    let totalRequired = 0;
+    let totalFilled = 0;
+    for (let d = 1; d <= config.daysCount; d++) {
+      const dayKey = `Day ${d}`;
+      const slots = staffingState.schedule[dayKey];
+      if (slots && slots.length > 0) {
+        slots.forEach((slot) => {
+          totalRequired += slot.capacity;
+          totalFilled += Math.min(slot.teachers.length, slot.capacity);
+        });
+      } else {
+        totalRequired += activeClasses.length * config.periodsCount * staffingState.defaultCapacity;
+      }
+    }
+    const percent = totalRequired > 0 ? Math.round((totalFilled / totalRequired) * 100) : 0;
+    return { percent, totalFilled, totalRequired };
+  }, [config, staffingState]);
+
+  // 2. 地點分配完成度 (%)：地點分配頁內已填入班級的場地時段佔比
+  const venueStats = useMemo(() => {
+    const venues = getEffectiveVenues(config);
+    const totalSlots = config.daysCount * venues.length * config.periodsCount;
+    let filledSlots = 0;
+    for (let d = 1; d <= config.daysCount; d++) {
+      const dayKey = `Day ${d}`;
+      venues.forEach((v) => {
+        for (let p = 1; p <= config.periodsCount; p++) {
+          const list = venueSchedule[dayKey]?.[v]?.[p] || [];
+          if (list.length > 0) filledSlots++;
+        }
+      });
+    }
+    const percent = totalSlots > 0 ? Math.round((filledSlots / totalSlots) * 100) : 0;
+    return { percent, filledSlots, totalSlots, venueCount: venues.length };
+  }, [config, venueSchedule]);
+
+  // 3. 每日流程（由整合課表抽取）
+  const dayFlowList = useMemo(() => {
+    return Array.from({ length: config.daysCount }, (_, idx) => {
+      const dayKey = `Day ${idx + 1}`;
+      const dayBoard = activityBoard[dayKey];
+      const cells = dayBoard?.cells || {};
+      const activityMap = new Map<string, { act: string; loc: string; periods: Set<number> }>();
+
+      Object.entries(cells).forEach(([cellKey, cell]) => {
+        if (!cell?.act?.trim()) return;
+        const pStr = cellKey.slice(cellKey.lastIndexOf('_') + 1);
+        const period = parseInt(pStr, 10);
+        const groupKey = `${cell.act.trim()}__${cell.loc || ''}`;
+        if (!activityMap.has(groupKey)) {
+          activityMap.set(groupKey, {
+            act: cell.act.trim(),
+            loc: cell.loc || '',
+            periods: new Set<number>(),
+          });
+        }
+        if (!isNaN(period)) {
+          activityMap.get(groupKey)!.periods.add(period);
+        }
+      });
+
+      const items = Array.from(activityMap.values())
+        .map((item) => {
+          const sortedP = Array.from(item.periods).sort((a, b) => a - b);
+          const periodLabel =
+            sortedP.length > 1
+              ? `P${sortedP[0]}-P${sortedP[sortedP.length - 1]}`
+              : sortedP.length === 1
+              ? `P${sortedP[0]}`
+              : '';
+          return {
+            act: item.act,
+            loc: item.loc,
+            periodLabel,
+            firstPeriod: sortedP[0] || 99,
+          };
+        })
+        .sort((a, b) => a.firstPeriod - b.firstPeriod);
+
+      return {
+        dayKey,
+        eventDate: dayBoard?.eventDate || '',
+        items,
+      };
+    });
+  }, [config.daysCount, activityBoard]);
+
   return (
-    <div className="h-full overflow-y-auto p-8 bg-slate-50">
-      <div className="max-w-[1600px] mx-auto space-y-8">
+    <div className="h-full overflow-y-auto p-6 md:p-8 bg-slate-50">
+      <div className="max-w-[1600px] mx-auto space-y-6">
+        {/* Top Event Name Input */}
+        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3 flex-1 min-w-[260px]">
+            <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center flex-shrink-0">
+              <FileText size={20} />
+            </div>
+            <div className="flex-1">
+              <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
+                活動名稱（同步顯示於流程標題與整合課表列印抬頭）
+              </label>
+              <input
+                type="text"
+                value={config.eventName || ''}
+                onChange={(e) => onUpdateEventName(e.target.value)}
+                placeholder="請輸入活動名稱（例如：2026-2027 全方位學習周）"
+                className="w-full text-lg font-black text-slate-800 border-b-2 border-slate-200 focus:border-indigo-600 outline-none pb-1 bg-transparent transition-colors placeholder:font-normal placeholder:text-slate-300"
+              />
+            </div>
+          </div>
+          <div className="text-xs text-slate-500 font-bold bg-slate-50 border border-slate-200 px-3 py-2 rounded-xl">
+            {config.daysCount} 日 × {config.periodsCount} 節 • {config.selectedGrades.join(', ')}
+          </div>
+        </div>
+
+        {/* 3 Summary Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-            <h3 className="text-gray-500 text-sm font-semibold mb-4 flex items-center gap-2"><Target size={16}/> 5C+ 核心元素</h3>
-            <div className="space-y-3">{FIVE_C_PLUS.map(item => (<div key={item.code} className="flex justify-between text-sm"><span className="text-slate-600">{item.label}</span><div className="w-24 h-2 bg-gray-100 rounded-full overflow-hidden"><div className={`h-full ${item.color.split(' ')[0].replace('bg-', 'bg-')}`} style={{width: '60%'}}></div></div></div>))}</div>
+          {/* Card 1: Staffing Completion % */}
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
+            <div>
+              <h3 className="text-slate-500 text-sm font-bold mb-2 flex items-center gap-2">
+                <Users size={16} className="text-indigo-600" /> 人手分配完成度
+              </h3>
+              <div className="flex items-baseline gap-2 mt-3">
+                <span className="text-5xl font-black text-indigo-600 tracking-tight">
+                  {staffingStats.percent}%
+                </span>
+                <span className="text-xs font-bold text-slate-400">
+                  ({staffingStats.totalFilled} / {staffingStats.totalRequired} 人次)
+                </span>
+              </div>
+            </div>
+            <div className="mt-5">
+              <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-indigo-600 rounded-full transition-all duration-500"
+                  style={{ width: `${staffingStats.percent}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-slate-400 mt-2">
+                統計全期 {config.daysCount} 日各班課節已編配人手比例
+              </p>
+            </div>
           </div>
-          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-            <h3 className="text-gray-500 text-sm font-semibold mb-4 flex items-center gap-2"><Cpu size={16}/> AGILE 技能</h3>
-            <div className="flex flex-wrap gap-2">{AGILE_SKILLS.map(skill => (<span key={skill} className="px-3 py-1 bg-cyan-50 text-cyan-700 text-xs rounded-lg border border-cyan-100">{skill}</span>))}</div>
+
+          {/* Card 2: Venue Allocation Completion % */}
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
+            <div>
+              <h3 className="text-slate-500 text-sm font-bold mb-2 flex items-center gap-2">
+                <MapPin size={16} className="text-emerald-600" /> 地點分配完成度
+              </h3>
+              <div className="flex items-baseline gap-2 mt-3">
+                <span className="text-5xl font-black text-emerald-600 tracking-tight">
+                  {venueStats.percent}%
+                </span>
+                <span className="text-xs font-bold text-slate-400">
+                  ({venueStats.filledSlots} / {venueStats.totalSlots} 時段)
+                </span>
+              </div>
+            </div>
+            <div className="mt-5">
+              <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-emerald-500 rounded-full transition-all duration-500"
+                  style={{ width: `${venueStats.percent}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-slate-400 mt-2">
+                地點分配頁內已填入班級的場地時段佔比（共 {venueStats.venueCount} 個地點）
+              </p>
+            </div>
           </div>
+
+          {/* Card 3: Countdown */}
           <div className="bg-gradient-to-br from-indigo-600 to-purple-700 p-8 rounded-2xl shadow-xl text-white flex flex-col justify-between relative overflow-hidden">
             <div className="absolute top-0 right-0 p-10 bg-white/10 rounded-full blur-3xl transform translate-x-1/2 -translate-y-1/2"></div>
             <div>
@@ -438,9 +619,62 @@ const DashboardView = ({ config }: any) => {
             </div>
           </div>
         </div>
-        <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
-          <div className="flex justify-between items-center mb-6"><h3 className="text-xl font-bold text-slate-800 flex items-center gap-2"><Calendar className="text-indigo-600" /> 課程統整周流程</h3></div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">{INITIAL_SCHEDULE.map(day => (<div key={day.id} className="bg-slate-50 p-4 rounded-xl border border-slate-100"><h4 className="font-bold text-slate-800">{day.day}</h4><p className="text-sm text-indigo-600 mb-2">{day.theme}</p><ul className="space-y-1">{day.activities.map((act,i)=><li key={i} className="text-xs text-slate-500 truncate">• {act.title}</li>)}</ul></div>))}</div>
+
+        {/* Event Flow extracted from 整合課表 */}
+        <div className="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-slate-200">
+          <div className="flex justify-between items-center mb-6">
+            <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+              <Calendar className="text-indigo-600" /> {eventTitle}流程
+            </h3>
+            <span className="text-xs text-slate-400 font-bold">
+              自動由「整合課表」抽取各日活動
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {dayFlowList.map((day) => (
+              <div
+                key={day.dayKey}
+                className="bg-slate-50 p-4 rounded-xl border border-slate-200 flex flex-col"
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2 mb-3">
+                  <h4 className="font-black text-indigo-700">{day.dayKey}</h4>
+                  {day.eventDate && (
+                    <span className="text-[11px] text-slate-400 font-medium">
+                      {day.eventDate}
+                    </span>
+                  )}
+                </div>
+                {day.items.length > 0 ? (
+                  <ul className="space-y-2 flex-1">
+                    {day.items.map((item, idx) => (
+                      <li
+                        key={idx}
+                        className="text-xs bg-white p-2 rounded-lg border border-slate-100 shadow-sm"
+                      >
+                        <div className="font-bold text-slate-800 flex items-center justify-between gap-1">
+                          <span className="truncate">{item.act}</span>
+                          {item.periodLabel && (
+                            <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded flex-shrink-0">
+                              {item.periodLabel}
+                            </span>
+                          )}
+                        </div>
+                        {item.loc && (
+                          <div className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
+                            <MapPin size={10} /> {item.loc}
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="text-xs text-slate-400 italic py-6 text-center">
+                    尚未於「整合課表」設定活動
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </div>
@@ -452,13 +686,15 @@ const VenueAllocationSystem = ({
   activeDay,
   schedule,
   setSchedule,
+  onOpenVenueEditor,
 }: {
   config: SysConfig;
   activeDay: string;
   schedule: Record<string, any>;
   setSchedule: (updater: any, markDirty?: boolean) => void;
+  onOpenVenueEditor: () => void;
 }) => {
-  const VENUES = ['禮堂', '雨天操場'];
+  const VENUES = useMemo(() => getEffectiveVenues(config), [config]);
   const [draggedClass, setDraggedClass] = useState<any>(null);
   const [activeGradeFilter, setActiveGradeFilter] = useState<string>('ALL');
 
@@ -471,15 +707,20 @@ const VenueAllocationSystem = ({
         if (!newSched[dayKey]) {
           changed = true;
           newSched[dayKey] = {};
-          VENUES.forEach(v => {
+        } else {
+          newSched[dayKey] = { ...newSched[dayKey] };
+        }
+        VENUES.forEach(v => {
+          if (!newSched[dayKey][v]) {
+            changed = true;
             newSched[dayKey][v] = {};
             for (let p = 1; p <= config.periodsCount; p++) newSched[dayKey][v][p] = [];
-          });
-        }
+          }
+        });
       }
       return changed ? newSched : prev;
     }, false);
-  }, [config]);
+  }, [config, VENUES]);
 
   const handleDragStart = (e: any, classId: string) => { setDraggedClass(classId); e.dataTransfer.effectAllowed = "copy"; };
   
@@ -540,12 +781,13 @@ const VenueAllocationSystem = ({
   return (
     <div className="flex h-full bg-slate-50 flex-col">
        <div className="bg-white border-b px-4 py-2 flex items-center justify-between shadow-sm">
-          <div className="flex items-center gap-2">
-            <Filter size={16} className="text-slate-400 mr-2"/>
+          <div className="flex flex-wrap items-center gap-2">
+            <Filter size={16} className="text-slate-400 mr-1"/>
             <button onClick={() => setActiveGradeFilter('ALL')} className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${activeGradeFilter==='ALL'?'bg-indigo-600 text-white':'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}>全部</button>
             {STAFFING_LEVELS.map(lvl => (
                <button key={lvl} onClick={() => setActiveGradeFilter(lvl)} className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${activeGradeFilter===lvl?'bg-indigo-600 text-white':'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}>{lvl}</button>
             ))}
+            <button onClick={onOpenVenueEditor} className="ml-2 flex items-center gap-1 px-3 py-1 bg-white border border-indigo-300 text-indigo-700 rounded-md text-xs font-bold hover:bg-indigo-50 shadow-sm"><Edit3 size={13}/> 地點編輯</button>
           </div>
           <button onClick={handleExportCSV} className="flex items-center gap-1 px-3 py-1.5 bg-slate-800 text-white rounded text-xs font-bold hover:bg-black"><Download size={14}/> 匯出 CSV</button>
        </div>
@@ -1663,6 +1905,7 @@ const AppContent = () => {
   const [showSaveManager, setShowSaveManager] = useState(false);
   const [showCreateSaveModal, setShowCreateSaveModal] = useState(false);
   const [showClassSettingsModal, setShowClassSettingsModal] = useState(false);
+  const [showVenueEditorModal, setShowVenueEditorModal] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const user = useAuth();
@@ -2017,6 +2260,72 @@ const AppContent = () => {
     showToast('✅ 班別設定已更新（記得點擊「儲存變更」保存至存檔）');
   };
 
+  const handleUpdateEventName = (eventName: string) => {
+    setSysConfig((prev) => (prev ? { ...prev, eventName } : prev));
+    setHasUnsavedChanges(true);
+  };
+
+  const handleApplyVenueSettings = ({
+    venues,
+    renameMap,
+  }: {
+    venues: string[];
+    renameMap: Record<string, string>;
+  }) => {
+    if (!sysConfig) return;
+    setSysConfig({ ...sysConfig, venues });
+    setHasUnsavedChanges(true);
+
+    const venueSet = new Set(venues);
+
+    setVenueSchedule((prev: Record<string, any>) => {
+      const next: Record<string, any> = {};
+      for (let d = 1; d <= sysConfig.daysCount; d++) {
+        const dayKey = `Day ${d}`;
+        const oldDay = prev[dayKey] || {};
+        next[dayKey] = {};
+        const migratedDay: Record<string, any> = {};
+        Object.keys(oldDay).forEach((oldV) => {
+          const targetV = renameMap[oldV] || oldV;
+          if (venueSet.has(targetV)) {
+            migratedDay[targetV] = oldDay[oldV];
+          }
+        });
+        venues.forEach((v) => {
+          if (migratedDay[v]) {
+            next[dayKey][v] = migratedDay[v];
+          } else {
+            next[dayKey][v] = {};
+            for (let p = 1; p <= sysConfig.periodsCount; p++) {
+              next[dayKey][v][p] = [];
+            }
+          }
+        });
+      }
+      return next;
+    });
+
+    if (Object.keys(renameMap).length > 0) {
+      setActivityBoard((prev) => {
+        const next: Record<string, ActivityDayData> = {};
+        Object.entries(prev).forEach(([dayKey, dayObj]) => {
+          const nextCells: Record<string, any> = {};
+          Object.entries(dayObj.cells || {}).forEach(([k, cell]) => {
+            nextCells[k] = {
+              ...cell,
+              loc: renameMap[cell.loc] || cell.loc,
+            };
+          });
+          next[dayKey] = { ...dayObj, cells: nextCells };
+        });
+        return next;
+      });
+    }
+
+    setShowVenueEditorModal(false);
+    showToast('✅ 地點設定已更新（記得點擊「儲存變更」保存至存檔）');
+  };
+
   if (!isSystemStarted || !sysConfig) {
     return (
       <SetupWizard
@@ -2093,7 +2402,15 @@ const AppContent = () => {
            </div>
         </header>
         <div className="flex-1 overflow-hidden relative bg-slate-50">
-          {activeTab === 'dashboard' && <DashboardView config={sysConfig} />}
+          {activeTab === 'dashboard' && (
+            <DashboardView
+              config={sysConfig}
+              onUpdateEventName={handleUpdateEventName}
+              staffingState={staffingState}
+              venueSchedule={venueSchedule}
+              activityBoard={activityBoard}
+            />
+          )}
           {activeTab === 'staff' && (
             <StaffingSystem
               config={sysConfig}
@@ -2111,6 +2428,7 @@ const AppContent = () => {
               activeDay={activeDay}
               schedule={venueSchedule}
               setSchedule={setVenueSchedule}
+              onOpenVenueEditor={() => setShowVenueEditorModal(true)}
             />
           )}
           {activeTab === 'activity-board' && (
@@ -2158,6 +2476,14 @@ const AppContent = () => {
           config={sysConfig}
           onApply={handleApplyClassSettings}
           onClose={() => setShowClassSettingsModal(false)}
+        />
+      )}
+
+      {showVenueEditorModal && (
+        <VenueEditorModal
+          venues={getEffectiveVenues(sysConfig)}
+          onApply={handleApplyVenueSettings}
+          onClose={() => setShowVenueEditorModal(false)}
         />
       )}
 
