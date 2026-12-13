@@ -2219,12 +2219,28 @@ const AppContent = () => {
     holderFullName: string;
     acquiredAt: number;
     lastSeen: number;
+    pendingRequest?: {
+      requesterSessionId: string;
+      requesterShort: string;
+      requesterFullName: string;
+      requestedAt: number;
+    } | null;
+    lastDecision?: {
+      targetSessionId: string;
+      decision: 'approved' | 'rejected';
+      decidedAt: number;
+      byShort: string;
+    } | null;
   } | null>(null);
   const editLockRef = useRef(editLock);
   editLockRef.current = editLock;
+  const lastHandledDecisionRef = useRef<number>(0);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [requestCountdownSec, setRequestCountdownSec] = useState<number>(30);
+  const [isRespondingRequest, setIsRespondingRequest] = useState(false);
 
   const LOCK_STALE_MS = 65000;
+  const REQUEST_TIMEOUT_MS = 30000;
   const AVATAR_COLORS = [
     'bg-indigo-600',
     'bg-emerald-600',
@@ -2338,12 +2354,16 @@ const AppContent = () => {
       }).catch(() => {});
 
       if (editLockRef.current?.holderSessionId === sessionId) {
-        setDoc(lockDocRef, {
-          ...editLockRef.current,
-          holderShort: myShort,
-          holderFullName: myFullName,
-          lastSeen: Date.now(),
-        }).catch(() => {});
+        setDoc(
+          lockDocRef,
+          {
+            holderSessionId: sessionId,
+            holderShort: myShort,
+            holderFullName: myFullName,
+            lastSeen: Date.now(),
+          },
+          { merge: true }
+        ).catch(() => {});
       }
     };
 
@@ -2446,42 +2466,26 @@ const AppContent = () => {
     }).catch(() => {});
   }, [activeTab]);
 
-  const handleTakeOverEditLock = async () => {
-    if (!activeSaveId || !isFirebaseReady || !db) return;
-    const holderLabel = editLock?.holderShort || '其他同事';
-    if (
-      !window.confirm(
-        `確定要從「${holderLabel}」接手編輯權嗎？\n\n接手後系統會自動載入最新存檔版本，對方將切換為唯讀模式。`
-      )
-    ) {
-      return;
+  const reloadLatestSaveFromCloudOrLocal = async (saveId: string) => {
+    let latest: SaveRecord | undefined;
+    if (isFirebaseReady && db) {
+      try {
+        const snap = await getDoc(
+          doc(db, 'artifacts', appId, 'public', 'data', 'saves', saveId)
+        );
+        if (snap.exists()) {
+          const val = snap.data() as SaveRecord;
+          if (val && val.id && val.data) {
+            latest = val;
+          }
+        }
+      } catch {
+        // Fallback to local state
+      }
     }
-    const now = Date.now();
-    const myShort = currentUser?.short || '訪';
-    const myFullName = currentUser?.fullName || myShort;
-    const lockDocRef = doc(
-      db,
-      'artifacts',
-      appId,
-      'public',
-      'data',
-      'saves',
-      activeSaveId,
-      'meta',
-      'editLock'
-    );
-    const newLock = {
-      holderSessionId: sessionId,
-      holderShort: myShort,
-      holderFullName: myFullName,
-      acquiredAt: now,
-      lastSeen: now,
-    };
-    setEditLock(newLock);
-    await setDoc(lockDocRef, newLock).catch(() => {});
-
-    // Reload latest save payload so we start from freshest saved version
-    const latest = saves.find((s) => s.id === activeSaveId);
+    if (!latest) {
+      latest = saves.find((s) => s.id === saveId);
+    }
     if (latest) {
       const payload = JSON.parse(JSON.stringify(latest.data)) as SavePayload;
       setSysConfig(payload.sysConfig);
@@ -2497,13 +2501,245 @@ const AppContent = () => {
       setHasUnsavedChanges(false);
       setSaveLoadToken((t) => t + 1);
     }
-    showToast(`🔓 已接手編輯權，並已同步「${latest?.name || '此存檔'}」最新版本`);
+    return latest;
   };
+
+  const isMyRequestPending = Boolean(
+    isReadOnly &&
+      editLock?.pendingRequest &&
+      editLock.pendingRequest.requesterSessionId === sessionId
+  );
+
+  const incomingTakeoverRequest =
+    !isReadOnly &&
+    editLock &&
+    editLock.holderSessionId === sessionId &&
+    editLock.pendingRequest &&
+    editLock.pendingRequest.requesterSessionId !== sessionId
+      ? editLock.pendingRequest
+      : null;
+
+  // Send takeover request (requires holder's consent, or auto-approves after 30s timeout)
+  const handleRequestTakeOver = async () => {
+    if (!activeSaveId || !isFirebaseReady || !db || !editLock) return;
+    if (
+      editLock.pendingRequest &&
+      editLock.pendingRequest.requesterSessionId !== sessionId &&
+      Date.now() - editLock.pendingRequest.requestedAt < REQUEST_TIMEOUT_MS
+    ) {
+      showToast(`⏳ 「${editLock.pendingRequest.requesterShort}」已正在請求接手，請稍候再試`);
+      return;
+    }
+    const myShort = currentUser?.short || '訪';
+    const myFullName = currentUser?.fullName || myShort;
+    const lockDocRef = doc(
+      db,
+      'artifacts',
+      appId,
+      'public',
+      'data',
+      'saves',
+      activeSaveId,
+      'meta',
+      'editLock'
+    );
+    await setDoc(
+      lockDocRef,
+      {
+        pendingRequest: {
+          requesterSessionId: sessionId,
+          requesterShort: myShort,
+          requesterFullName: myFullName,
+          requestedAt: Date.now(),
+        },
+      },
+      { merge: true }
+    ).catch(() => {});
+    showToast(`📨 已向「${editLock.holderShort}」發送接手編輯請求，等待對方同意...`);
+  };
+
+  const handleCancelTakeOverRequest = async () => {
+    if (!activeSaveId || !isFirebaseReady || !db) return;
+    const lockDocRef = doc(
+      db,
+      'artifacts',
+      appId,
+      'public',
+      'data',
+      'saves',
+      activeSaveId,
+      'meta',
+      'editLock'
+    );
+    await setDoc(lockDocRef, { pendingRequest: null }, { merge: true }).catch(() => {});
+    showToast('已取消接手編輯請求');
+  };
+
+  // Holder responds to incoming takeover request
+  const handleApproveTakeOverRequest = async (saveBeforeTransfer: boolean) => {
+    if (!activeSaveId || !isFirebaseReady || !db || !incomingTakeoverRequest) return;
+    setIsRespondingRequest(true);
+    try {
+      const myShort = currentUser?.short || '訪';
+      if (saveBeforeTransfer) {
+        const currentSave = saves.find((s) => s.id === activeSaveId);
+        if (currentSave && sysConfig) {
+          const updated = updateSaveRecord(currentSave, buildCurrentPayload(), {
+            editorShort: currentUser?.short,
+          });
+          setSaves((prev) => {
+            const next = sortSavesByUpdatedAt(
+              prev.map((s) => (s.id === updated.id ? updated : s))
+            );
+            persistLocalSaves(next);
+            return next;
+          });
+          setHasUnsavedChanges(false);
+          await syncRecordToCloud(updated);
+        }
+      }
+      const now = Date.now();
+      const lockDocRef = doc(
+        db,
+        'artifacts',
+        appId,
+        'public',
+        'data',
+        'saves',
+        activeSaveId,
+        'meta',
+        'editLock'
+      );
+      await setDoc(lockDocRef, {
+        holderSessionId: incomingTakeoverRequest.requesterSessionId,
+        holderShort: incomingTakeoverRequest.requesterShort,
+        holderFullName: incomingTakeoverRequest.requesterFullName,
+        acquiredAt: now,
+        lastSeen: now,
+        pendingRequest: null,
+        lastDecision: {
+          targetSessionId: incomingTakeoverRequest.requesterSessionId,
+          decision: 'approved',
+          decidedAt: now,
+          byShort: myShort,
+        },
+      }).catch(() => {});
+      showToast(
+        saveBeforeTransfer
+          ? `✅ 已儲存並將編輯權交給「${incomingTakeoverRequest.requesterShort}」`
+          : `🔓 已將編輯權交給「${incomingTakeoverRequest.requesterShort}」`
+      );
+    } finally {
+      setIsRespondingRequest(false);
+    }
+  };
+
+  const handleRejectTakeOverRequest = async () => {
+    if (!activeSaveId || !isFirebaseReady || !db || !incomingTakeoverRequest) return;
+    const myShort = currentUser?.short || '訪';
+    const lockDocRef = doc(
+      db,
+      'artifacts',
+      appId,
+      'public',
+      'data',
+      'saves',
+      activeSaveId,
+      'meta',
+      'editLock'
+    );
+    await setDoc(
+      lockDocRef,
+      {
+        pendingRequest: null,
+        lastDecision: {
+          targetSessionId: incomingTakeoverRequest.requesterSessionId,
+          decision: 'rejected',
+          decidedAt: Date.now(),
+          byShort: myShort,
+        },
+      },
+      { merge: true }
+    ).catch(() => {});
+    showToast(`已婉拒「${incomingTakeoverRequest.requesterShort}」的接手請求`);
+  };
+
+  // Countdown timer for pending request (both requester & holder) + 30s auto-approve on timeout
+  useEffect(() => {
+    const req = editLock?.pendingRequest;
+    if (!req || !activeSaveId || !isFirebaseReady || !db) return;
+
+    const updateTimer = () => {
+      const elapsed = Date.now() - req.requestedAt;
+      const remain = Math.max(0, Math.ceil((REQUEST_TIMEOUT_MS - elapsed) / 1000));
+      setRequestCountdownSec(remain);
+
+      // If I am the requester and holder did not respond within 30s, auto-takeover!
+      if (
+        req.requesterSessionId === sessionId &&
+        elapsed >= REQUEST_TIMEOUT_MS &&
+        editLockRef.current?.holderSessionId !== sessionId
+      ) {
+        const now = Date.now();
+        const myShort = currentUser?.short || '訪';
+        const myFullName = currentUser?.fullName || myShort;
+        const lockDocRef = doc(
+          db,
+          'artifacts',
+          appId,
+          'public',
+          'data',
+          'saves',
+          activeSaveId,
+          'meta',
+          'editLock'
+        );
+        setDoc(lockDocRef, {
+          holderSessionId: sessionId,
+          holderShort: myShort,
+          holderFullName: myFullName,
+          acquiredAt: now,
+          lastSeen: now,
+          pendingRequest: null,
+          lastDecision: null,
+        })
+          .then(() => reloadLatestSaveFromCloudOrLocal(activeSaveId))
+          .then((latest) => {
+            showToast(
+              `🔓 對方逾 30 秒未回應，已自動接手編輯權並同步「${latest?.name || '此存檔'}」最新版本`
+            );
+          })
+          .catch(() => {});
+      }
+    };
+
+    updateTimer();
+    const interval = setInterval(updateTimer, 1000);
+    return () => clearInterval(interval);
+  }, [editLock?.pendingRequest?.requestedAt, editLock?.pendingRequest?.requesterSessionId, activeSaveId]);
+
+  // React to holder's approval or rejection decision
+  useEffect(() => {
+    const dec = editLock?.lastDecision;
+    if (!dec || dec.targetSessionId !== sessionId) return;
+    if (dec.decidedAt <= lastHandledDecisionRef.current) return;
+    lastHandledDecisionRef.current = dec.decidedAt;
+
+    if (dec.decision === 'approved' && activeSaveId) {
+      reloadLatestSaveFromCloudOrLocal(activeSaveId).then((latest) => {
+        showToast(
+          `✅ 「${dec.byShort}」已同意並交出編輯權，已自動同步「${latest?.name || '此存檔'}」最新版本！`
+        );
+      });
+    } else if (dec.decision === 'rejected') {
+      showToast(`❌ 「${dec.byShort}」目前仍需編輯，已婉拒你的接手請求。`);
+    }
+  }, [editLock?.lastDecision?.decidedAt, editLock?.lastDecision?.decision, activeSaveId]);
 
   const guardReadOnly = (): boolean => {
     if (isReadOnlyRef.current) {
       showToast(
-        `🔒 目前由「${editLockRef.current?.holderShort || '其他同事'}」編輯中（唯讀模式），如需修改請先按上方「接手編輯」`
+        `🔒 目前由「${editLockRef.current?.holderShort || '其他同事'}」編輯中（唯讀模式），如需修改請先按上方「請求接手編輯」`
       );
       return true;
     }
@@ -3331,22 +3567,39 @@ const AppContent = () => {
           <div className="bg-amber-50 border-b border-amber-300 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 print:hidden">
             <div className="flex items-center gap-2 font-bold">
               <Lock size={15} className="text-amber-600 flex-shrink-0" />
-              <span>
-                唯讀預覽模式：目前由「{editLock.holderShort}
-                {editLock.holderFullName && editLock.holderFullName !== editLock.holderShort
-                  ? `（${editLock.holderFullName}）`
-                  : ''}
-                」持有編輯權。你可自由瀏覽及列印，但不能修改或覆蓋。
-              </span>
+              {isMyRequestPending ? (
+                <span>
+                  ⏳ 已向「{editLock.holderShort}」發送接手編輯請求，等待對方同意中（剩餘{' '}
+                  <span className="text-red-600 font-black">{requestCountdownSec}</span> 秒，逾時自動接手）...
+                </span>
+              ) : (
+                <span>
+                  唯讀預覽模式：目前由「{editLock.holderShort}
+                  {editLock.holderFullName && editLock.holderFullName !== editLock.holderShort
+                    ? `（${editLock.holderFullName}）`
+                    : ''}
+                  」持有編輯權。你可自由瀏覽及列印，如需修改請請求對方交出編輯權。
+                </span>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={handleTakeOverEditLock}
-              className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow-sm"
-            >
-              <Unlock size={13} />
-              接手編輯
-            </button>
+            {isMyRequestPending ? (
+              <button
+                type="button"
+                onClick={handleCancelTakeOverRequest}
+                className="px-3 py-1 bg-white border border-amber-400 hover:bg-amber-100 text-amber-900 rounded-lg text-xs font-bold shadow-sm"
+              >
+                取消請求
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleRequestTakeOver}
+                className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow-sm"
+              >
+                <Unlock size={13} />
+                請求接手編輯
+              </button>
+            )}
           </div>
         )}
         <div className="flex-1 overflow-hidden relative bg-slate-50 print:overflow-visible print:h-auto print:block print:bg-white">
@@ -3456,6 +3709,75 @@ const AppContent = () => {
           onApply={handleApplyVenueSettings}
           onClose={() => setShowVenueEditorModal(false)}
         />
+      )}
+
+      {incomingTakeoverRequest && (
+        <div className="fixed inset-0 bg-slate-900/60 z-[78] flex items-center justify-center p-4 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border-2 border-amber-400">
+            <div className="p-4 bg-amber-500 text-white flex items-center justify-between">
+              <h3 className="font-black text-base flex items-center gap-2">
+                <AlertTriangle size={18} />
+                同事請求接手編輯權
+              </h3>
+              <span className="text-xs font-mono font-black bg-amber-700/60 px-2.5 py-0.5 rounded-full">
+                {requestCountdownSec}s
+              </span>
+            </div>
+            <div className="p-5 space-y-3">
+              <p className="text-sm font-bold text-slate-800 leading-relaxed">
+                「<span className="text-indigo-700">{incomingTakeoverRequest.requesterShort}</span>
+                {incomingTakeoverRequest.requesterFullName &&
+                incomingTakeoverRequest.requesterFullName !==
+                  incomingTakeoverRequest.requesterShort
+                  ? `（${incomingTakeoverRequest.requesterFullName}）`
+                  : ''}
+                」正在請求接手此存檔的編輯權。
+              </p>
+              {hasUnsavedChanges ? (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 font-bold">
+                  你目前有尚未儲存的修改，建議點擊「儲存並交出編輯權」，系統會先為你存檔再交給對方，確保進度不遺失。
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  若未在 {requestCountdownSec} 秒內回應（例如已離開座位），系統將自動轉移編輯權。
+                </p>
+              )}
+            </div>
+            <div className="p-4 border-t bg-slate-50 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={isRespondingRequest}
+                onClick={handleRejectTakeOverRequest}
+                className="px-3.5 py-2 bg-white border border-slate-300 hover:bg-red-50 hover:text-red-600 hover:border-red-300 text-slate-700 rounded-lg text-xs font-bold"
+              >
+                拒絕請求
+              </button>
+              {hasUnsavedChanges && (
+                <button
+                  type="button"
+                  disabled={isRespondingRequest}
+                  onClick={() => handleApproveTakeOverRequest(false)}
+                  className="px-3.5 py-2 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-lg text-xs font-bold"
+                >
+                  不儲存直接交出
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={isRespondingRequest}
+                onClick={() => handleApproveTakeOverRequest(hasUnsavedChanges)}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm"
+              >
+                <Save size={14} />
+                {isRespondingRequest
+                  ? '處理中...'
+                  : hasUnsavedChanges
+                  ? '儲存並交出編輯權'
+                  : '同意並交出編輯權'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {toastMessage && (
