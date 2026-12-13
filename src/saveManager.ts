@@ -348,6 +348,7 @@ export interface ActivityCell {
   act: string;
   loc: string;
   teachers: string[];
+  hosts?: string[];
 }
 
 export interface ActivityDayData {

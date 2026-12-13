@@ -18,6 +18,7 @@ import {
   MapPin,
   Clock,
   AlertTriangle,
+  Mic,
 } from 'lucide-react';
 import {
   SysConfig,
@@ -160,7 +161,7 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
   const [endP, setEndP] = useState<number>(config.periodsCount);
   const [inputActivity, setInputActivity] = useState('');
   const [inputLoc, setInputLoc] = useState(() => getEffectiveVenues(config)[0] || '禮堂');
-  const [preSelectedTeachers, setPreSelectedTeachers] = useState<string[]>([]);
+  const [selectedHosts, setSelectedHosts] = useState<string[]>([]);
   const [autoStrategy, setAutoStrategy] = useState<
     'master' | 'orig' | 'chi' | 'eng' | 'math' | 'gs'
   >('master');
@@ -168,7 +169,7 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
   const [unavailSearch, setUnavailSearch] = useState('');
 
   // Modals
-  const [showPreAssignModal, setShowPreAssignModal] = useState(false);
+  const [showHostModal, setShowHostModal] = useState(false);
   const [showDutyModal, setShowDutyModal] = useState(false);
   const [editingCell, setEditingCell] = useState<{
     cls: string;
@@ -177,6 +178,8 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
   const [editAct, setEditAct] = useState('');
   const [editLoc, setEditLoc] = useState('禮堂');
   const [editTeachers, setEditTeachers] = useState<string[]>([]);
+  const [editHosts, setEditHosts] = useState<string[]>([]);
+  const [editModalTab, setEditModalTab] = useState<'teachers' | 'hosts'>('teachers');
   const [modalSearch, setModalSearch] = useState('');
 
   const allActiveClasses = useMemo(() => getClassesForConfig(config), [config]);
@@ -455,6 +458,7 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
                   teachersFromStaff.length > 0
                     ? [...teachersFromStaff]
                     : existingCell?.teachers || [],
+                hosts: existingCell?.hosts ? [...existingCell.hosts] : [],
               };
             }
           }
@@ -471,6 +475,66 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
     onEnableTwoWaySync();
   };
 
+  // Check if a teacher has conflicts when assigned as Host for `allowedClasses` across `minP..maxP`
+  const getHostConflictStatus = (
+    teacher: string,
+    allowedClasses: string[],
+    minP: number,
+    maxP: number
+  ): {
+    conflicts: { period: number; classId: string; kind: 'class' | 'host' }[];
+    inTargetClasses: string[];
+  } => {
+    const allowedSet = new Set(allowedClasses);
+    const conflicts: { period: number; classId: string; kind: 'class' | 'host' }[] = [];
+    const seenConflict = new Set<string>();
+    const inTargetSet = new Set<string>();
+
+    const staffSlots = staffingState.schedule[activeDay] || [];
+    for (let p = minP; p <= maxP; p++) {
+      // Check StaffingSystem assignments
+      staffSlots.forEach((slot) => {
+        if (slot.period !== p) return;
+        if (!(slot.teachers || []).includes(teacher)) return;
+        if (allowedSet.has(slot.classId)) {
+          inTargetSet.add(slot.classId);
+        } else {
+          const ck = `${p}_${slot.classId}_class`;
+          if (!seenConflict.has(ck)) {
+            seenConflict.add(ck);
+            conflicts.push({ period: p, classId: slot.classId, kind: 'class' });
+          }
+        }
+      });
+
+      // Check ActivityBoard assignments & existing hosts
+      Object.entries(dayData.cells).forEach(([k, cell]) => {
+        const [cChk, pStr] = k.split('_');
+        if (parseInt(pStr, 10) !== p) return;
+        if ((cell.teachers || []).includes(teacher)) {
+          if (allowedSet.has(cChk)) {
+            inTargetSet.add(cChk);
+          } else {
+            const ck = `${p}_${cChk}_class`;
+            if (!seenConflict.has(ck)) {
+              seenConflict.add(ck);
+              conflicts.push({ period: p, classId: cChk, kind: 'class' });
+            }
+          }
+        }
+        if ((cell.hosts || []).includes(teacher) && !allowedSet.has(cChk)) {
+          const ck = `${p}_${cChk}_host`;
+          if (!seenConflict.has(ck)) {
+            seenConflict.add(ck);
+            conflicts.push({ period: p, classId: cChk, kind: 'host' });
+          }
+        }
+      });
+    }
+
+    return { conflicts, inTargetClasses: Array.from(inTargetSet) };
+  };
+
   // 3.1 Apply Activity Context
   const handleApplyActivity = () => {
     if (targetClasses.length === 0) {
@@ -484,6 +548,29 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
     const minP = Math.min(startP, endP);
     const maxP = Math.max(startP, endP);
 
+    // Validate hosts against staffing / board assignments outside targetClasses
+    if (selectedHosts.length > 0) {
+      const conflictLines: string[] = [];
+      selectedHosts.forEach((h) => {
+        const { conflicts } = getHostConflictStatus(h, targetClasses, minP, maxP);
+        if (conflicts.length > 0) {
+          const detail = conflicts
+            .map(
+              (c) =>
+                `第 ${c.period} 節${c.kind === 'host' ? '已主持' : '已入班'} ${c.classId}`
+            )
+            .join('、');
+          conflictLines.push(`• ${h}：${detail}`);
+        }
+      });
+      if (conflictLines.length > 0) {
+        alert(
+          `⚠️ 主持人撞堂警告！\n\n以下老師在所選時段已獲編配至其他班別（非是次活動對象班別），不可同時擔任主持：\n${conflictLines.join('\n')}\n\n（註：若老師只編配在是次活動對象班別內，則可同時擔任主持。）`
+        );
+        return;
+      }
+    }
+
     updateDayData((prev) => {
       const nextCells = { ...prev.cells };
       targetClasses.forEach((cls) => {
@@ -493,17 +580,18 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
           nextCells[key] = {
             act: inputActivity.trim(),
             loc: inputLoc,
-            teachers:
-              preSelectedTeachers.length > 0
-                ? [...preSelectedTeachers]
-                : prevCell?.teachers || [],
+            teachers: prevCell?.teachers || [],
+            hosts:
+              selectedHosts.length > 0
+                ? [...selectedHosts]
+                : prevCell?.hosts || [],
           };
         }
       });
       return { ...prev, cells: nextCells };
     });
 
-    setPreSelectedTeachers([]);
+    setSelectedHosts([]);
   };
 
   // 3.2 Smart Assign (Collision-free)
@@ -591,7 +679,20 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
                 (cell.teachers || []).includes(cand)
               );
             });
-            if (!isBusy) {
+            const isHostElsewhere = (() => {
+              const hostedClasses: string[] = [];
+              Object.entries(nextCells).forEach(([k, cell]) => {
+                const [cChk, pChk] = k.split('_');
+                if (
+                  parseInt(pChk, 10) === p &&
+                  (cell.hosts || []).includes(cand)
+                ) {
+                  hostedClasses.push(cChk);
+                }
+              });
+              return hostedClasses.length > 0 && !hostedClasses.includes(cls);
+            })();
+            if (!isBusy && !isHostElsewhere) {
               assigned.push(cand);
               liveLoad[cand] = (liveLoad[cand] || 0) + 1;
             }
@@ -612,21 +713,67 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
     setEditAct(existing?.act || '');
     setEditLoc(existing?.loc || '禮堂');
     setEditTeachers(existing?.teachers ? [...existing.teachers] : []);
+    setEditHosts(existing?.hosts ? [...existing.hosts] : []);
+    setEditModalTab('teachers');
     setModalSearch('');
   };
 
   const handleSaveCellModal = () => {
     if (!editingCell) return;
     const key = `${editingCell.cls}_${editingCell.period}`;
+
+    // Validate editHosts against other classes in the same period
+    if (editHosts.length > 0) {
+      const sameActClasses = [editingCell.cls];
+      const trimmedAct = editAct.trim();
+      if (trimmedAct) {
+        Object.entries(dayData.cells).forEach(([k, cell]) => {
+          const [cChk, pStr] = k.split('_');
+          if (
+            parseInt(pStr, 10) === editingCell.period &&
+            cChk !== editingCell.cls &&
+            (cell.act || '').trim() === trimmedAct
+          ) {
+            sameActClasses.push(cChk);
+          }
+        });
+      }
+      const conflictLines: string[] = [];
+      editHosts.forEach((h) => {
+        const { conflicts } = getHostConflictStatus(
+          h,
+          sameActClasses,
+          editingCell.period,
+          editingCell.period
+        );
+        if (conflicts.length > 0) {
+          const detail = conflicts
+            .map(
+              (c) =>
+                `第 ${c.period} 節${c.kind === 'host' ? '已主持' : '已入班'} ${c.classId}`
+            )
+            .join('、');
+          conflictLines.push(`• ${h}：${detail}`);
+        }
+      });
+      if (conflictLines.length > 0) {
+        alert(
+          `⚠️ 主持人撞堂警告！\n\n以下老師於該節已獲編配至其他班別：\n${conflictLines.join('\n')}`
+        );
+        return;
+      }
+    }
+
     updateDayData((prev) => {
       const nextCells = { ...prev.cells };
-      if (!editAct.trim() && editTeachers.length === 0) {
+      if (!editAct.trim() && editTeachers.length === 0 && editHosts.length === 0) {
         delete nextCells[key];
       } else {
         nextCells[key] = {
           act: editAct.trim() || '活動課節',
           loc: editLoc,
           teachers: [...editTeachers],
+          hosts: [...editHosts],
         };
       }
       return { ...prev, cells: nextCells };
@@ -673,9 +820,13 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
               const shortTeachers = cell.teachers.map((t) =>
                 getTeacherShortName(t, staffingState.teacherDetails)
               );
+              const shortHosts = (cell.hosts || []).map((t) =>
+                getTeacherShortName(t, staffingState.teacherDetails)
+              );
               const parts = [
                 cell.loc ? `[${cell.loc}]` : '',
                 cell.act || '',
+                shortHosts.length > 0 ? `主持：${shortHosts.join('、')}` : '',
                 shortTeachers.length > 0 ? shortTeachers.join('、') : '',
               ].filter(Boolean);
               row.push(parts.join('\n'));
@@ -777,13 +928,18 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
   }, [editingCell, dayData.cells]);
 
   const renderTeacherBadges = (
-    mode: 'main' | 'pre',
+    mode: 'main' | 'host',
     searchTerm: string,
     selectedList: string[],
-    onToggle: (t: string) => void
+    onToggle: (t: string) => void,
+    hostOptions?: { classes: string[]; minP: number; maxP: number }
   ) => {
     const ctxClasses =
-      mode === 'main' && editingCell ? [editingCell.cls] : targetClasses;
+      mode === 'host' && hostOptions
+        ? hostOptions.classes
+        : mode === 'main' && editingCell
+        ? [editingCell.cls]
+        : targetClasses;
     const filtered = staffingState.teacherList.filter((t) =>
       t.toLowerCase().includes(searchTerm.toLowerCase())
     );
@@ -800,8 +956,16 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
       const info = teacherLookup[t];
       const isExcluded = staffingState.excludedTeachers.includes(t);
       const isBusy = mode === 'main' && busyTeachersInEditingPeriod.has(t);
-      const isDisabled = isExcluded || isBusy;
+
+      // Host conflict check
+      const hostStatus =
+        mode === 'host' && hostOptions
+          ? getHostConflictStatus(t, hostOptions.classes, hostOptions.minP, hostOptions.maxP)
+          : { conflicts: [], inTargetClasses: [] };
+      const hasHostConflict = hostStatus.conflicts.length > 0;
       const isSelected = selectedList.includes(t);
+      const isDisabled =
+        isExcluded || isBusy || (mode === 'host' && hasHostConflict && !isSelected);
 
       const isMaster = Boolean(info?.masterOf && ctxClasses.includes(info.masterOf));
       const subjectSet = new Set<string>();
@@ -811,17 +975,37 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
       const isReco = (isMaster || subjectSet.size > 0) && !isDisabled;
       const load = teacherWorkload[t] || 0;
 
+      const badgeText = isBusy
+        ? '撞期'
+        : isExcluded
+        ? '排除'
+        : hasHostConflict
+        ? `撞堂:${hostStatus.conflicts[0].classId}(L${hostStatus.conflicts[0].period})`
+        : `${load}節`;
+
       return (
         <button
           key={t}
           type="button"
           disabled={isDisabled}
           onClick={() => onToggle(t)}
-          className={`text-left p-2 rounded-lg border transition-all min-w-[148px] flex flex-col gap-1 ${
+          title={
+            hasHostConflict
+              ? `撞堂：${hostStatus.conflicts
+                  .map(
+                    (c) =>
+                      `第${c.period}節${c.kind === 'host' ? '主持' : '入班'}${c.classId}`
+                  )
+                  .join('、')}`
+              : undefined
+          }
+          className={`text-left p-2 rounded-lg border transition-all min-w-[156px] flex flex-col gap-1 ${
             isDisabled
-              ? 'bg-red-50/50 border-slate-200 opacity-50 cursor-not-allowed'
+              ? 'bg-red-50/70 border-red-200 opacity-65 cursor-not-allowed'
               : isSelected
-              ? 'bg-indigo-50 border-2 border-indigo-600 shadow-sm'
+              ? mode === 'host'
+                ? 'bg-amber-50 border-2 border-amber-500 shadow-sm'
+                : 'bg-indigo-50 border-2 border-indigo-600 shadow-sm'
               : isReco
               ? 'bg-white border-l-4 border-l-emerald-500 border-slate-200 hover:border-indigo-400'
               : 'bg-white border-slate-200 hover:border-indigo-400'
@@ -837,15 +1021,22 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
               {t}
             </span>
             <span
-              className={`text-[10px] px-1 rounded ${
-                load > avgWorkload + 2
+              className={`text-[10px] px-1 rounded whitespace-nowrap ${
+                hasHostConflict || isBusy || isExcluded
+                  ? 'text-red-700 font-bold bg-red-100'
+                  : load > avgWorkload + 2
                   ? 'text-red-600 font-bold bg-red-50'
                   : 'text-slate-500 bg-slate-100'
               }`}
             >
-              {isBusy ? '撞期' : isExcluded ? '排除' : `${load}節`}
+              {badgeText}
             </span>
           </div>
+          {mode === 'host' && hostStatus.inTargetClasses.length > 0 && !hasHostConflict && (
+            <div className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded w-fit">
+              ✓ 已在對象班 {hostStatus.inTargetClasses.join('、')}
+            </div>
+          )}
           {subjectSet.size > 0 && (
             <div className="flex flex-wrap gap-1">
               {Array.from(subjectSet).map((s) => (
@@ -993,14 +1184,20 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
                                   const firstAct = first?.act?.trim() || '';
                                   if (!firstAct) return null;
                                   const firstLoc = first?.loc?.trim() || '';
+                                  const firstHosts = first?.hosts || [];
+                                  const firstHostKey = [...firstHosts].sort().join('|');
                                   const allSame = classes.every((c) => {
                                     const cell = dData.cells[`${c}_${period}`];
+                                    const cHostKey = [...(cell?.hosts || [])].sort().join('|');
                                     return (
                                       (cell?.act?.trim() || '') === firstAct &&
-                                      (cell?.loc?.trim() || '') === firstLoc
+                                      (cell?.loc?.trim() || '') === firstLoc &&
+                                      cHostKey === firstHostKey
                                     );
                                   });
-                                  return allSame ? { act: firstAct, loc: firstLoc } : null;
+                                  return allSame
+                                    ? { act: firstAct, loc: firstLoc, hosts: firstHosts, hostKey: firstHostKey }
+                                    : null;
                                 };
 
                                 const fullGradeInfo = getFullGradeInfo(p);
@@ -1014,6 +1211,7 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
                                     prevFullGrade &&
                                     prevFullGrade.act === fullGradeInfo.act &&
                                     prevFullGrade.loc === fullGradeInfo.loc &&
+                                    prevFullGrade.hostKey === fullGradeInfo.hostKey &&
                                     !hasRecessAbove
                                 );
                                 const sameFullNext = Boolean(
@@ -1021,6 +1219,7 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
                                     nextFullGrade &&
                                     nextFullGrade.act === fullGradeInfo.act &&
                                     nextFullGrade.loc === fullGradeInfo.loc &&
+                                    nextFullGrade.hostKey === fullGradeInfo.hostKey &&
                                     !hasRecessBelow
                                 );
 
@@ -1074,6 +1273,23 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
                                                   <span className="inline-flex items-center gap-0.5 text-xs font-bold text-indigo-700 bg-white border border-indigo-200 px-2 py-0.5 rounded-full print:border-slate-400 print:text-slate-700">
                                                     <MapPin size={11} />
                                                     {fullGradeInfo.loc}
+                                                  </span>
+                                                )}
+                                                {fullGradeInfo.hosts.length > 0 && (
+                                                  <span
+                                                    className="inline-flex items-center gap-0.5 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-full print:border-slate-400 print:bg-white print:text-slate-800"
+                                                    title={`主持人：${fullGradeInfo.hosts.join('、')}`}
+                                                  >
+                                                    <Mic size={11} />
+                                                    主持：
+                                                    {fullGradeInfo.hosts
+                                                      .map((h) =>
+                                                        getTeacherShortName(
+                                                          h,
+                                                          staffingState.teacherDetails
+                                                        )
+                                                      )
+                                                      .join('、')}
                                                   </span>
                                                 )}
                                               </div>
@@ -1171,6 +1387,23 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
                                                   <span className="text-xs font-bold text-slate-800 line-clamp-2 leading-tight">
                                                     {cell.act}
                                                   </span>
+                                                  {cell.hosts && cell.hosts.length > 0 && (
+                                                    <span
+                                                      className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded print:border-slate-300 print:bg-transparent print:text-slate-800"
+                                                      title={`主持人：${cell.hosts.join('、')}`}
+                                                    >
+                                                      <Mic size={9} />
+                                                      主持：
+                                                      {cell.hosts
+                                                        .map((h) =>
+                                                          getTeacherShortName(
+                                                            h,
+                                                            staffingState.teacherDetails
+                                                          )
+                                                        )
+                                                        .join('、')}
+                                                    </span>
+                                                  )}
                                                   <span
                                                     className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-dashed border-indigo-200 px-1.5 py-0.5 rounded mt-0.5 print:border-0 print:bg-transparent print:text-slate-900"
                                                     title={cell.teachers.join('、')}
@@ -1659,28 +1892,43 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
             </div>
 
             <div>
-              <label className="text-[11px] font-bold text-emerald-700 block mb-1">
-                預先指定老師（選填）
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[11px] font-bold text-amber-700 flex items-center gap-1">
+                  <Mic size={12} />
+                  主持人（選填，可多於一位）
+                </label>
+                {selectedHosts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedHosts([])}
+                    className="text-[10px] text-red-500 hover:underline font-bold bg-transparent border-0 p-0"
+                  >
+                    清除
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => {
                   if (targetClasses.length === 0) {
-                    alert('請先選擇參與班別，以便顯示相關科任資訊');
+                    alert('請先選擇參與班別，系統才能準確檢查主持人有否撞堂');
                     return;
                   }
                   setModalSearch('');
-                  setShowPreAssignModal(true);
+                  setShowHostModal(true);
                 }}
-                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-left flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 truncate"
+                className="w-full border border-amber-300 rounded-lg px-2.5 py-1.5 text-xs text-left flex items-center gap-1.5 bg-amber-50/50 hover:bg-amber-50 text-slate-700 truncate"
               >
-                <UserPlus size={13} className="flex-shrink-0 text-emerald-600" />
-                <span className="truncate">
-                  {preSelectedTeachers.length > 0
-                    ? preSelectedTeachers.join('、')
-                    : '點擊選擇老師...'}
+                <Mic size={13} className="flex-shrink-0 text-amber-600" />
+                <span className="truncate font-bold">
+                  {selectedHosts.length > 0
+                    ? selectedHosts.join('、')
+                    : '點擊選擇主持人...'}
                 </span>
               </button>
+              <p className="text-[10px] text-slate-400 mt-1 leading-tight">
+                選定後將於「人手分配」該節教師池隱藏，並防止撞堂。
+              </p>
             </div>
 
             <button
@@ -1935,44 +2183,114 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
             </div>
 
             <div className="p-4 flex-1 overflow-y-auto space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="relative flex-1 max-w-xs">
-                  <Search
-                    size={14}
-                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
-                  />
-                  <input
-                    type="text"
-                    value={modalSearch}
-                    onChange={(e) => setModalSearch(e.target.value)}
-                    placeholder="搜尋老師..."
-                    className="w-full border rounded-lg pl-8 pr-3 py-1.5 text-xs outline-none focus:border-indigo-500"
-                  />
+              {/* Tab switch: Responsible Teachers vs Hosts */}
+              <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-200 pb-2">
+                <div className="flex bg-slate-100 p-0.5 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setEditModalTab('teachers')}
+                    className={`px-3 py-1 text-xs font-bold rounded-md transition-all flex items-center gap-1 ${
+                      editModalTab === 'teachers'
+                        ? 'bg-white shadow text-indigo-600'
+                        : 'text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    <Users size={13} />
+                    入班負責老師 ({editTeachers.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditModalTab('hosts')}
+                    className={`px-3 py-1 text-xs font-bold rounded-md transition-all flex items-center gap-1 ${
+                      editModalTab === 'hosts'
+                        ? 'bg-white shadow text-amber-600'
+                        : 'text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    <Mic size={13} />
+                    活動主持人 ({editHosts.length})
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setEditTeachers([])}
-                  className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-bold"
-                >
-                  清除已選老師
-                </button>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative w-44">
+                    <Search
+                      size={14}
+                      className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                    />
+                    <input
+                      type="text"
+                      value={modalSearch}
+                      onChange={(e) => setModalSearch(e.target.value)}
+                      placeholder="搜尋老師..."
+                      className="w-full border rounded-lg pl-8 pr-3 py-1.5 text-xs outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      editModalTab === 'teachers'
+                        ? setEditTeachers([])
+                        : setEditHosts([])
+                    }
+                    className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-bold"
+                  >
+                    {editModalTab === 'teachers' ? '清除老師' : '清除主持'}
+                  </button>
+                </div>
               </div>
 
               <div className="flex flex-wrap gap-2">
-                {renderTeacherBadges('main', modalSearch, editTeachers, (t) =>
-                  setEditTeachers((prev) =>
-                    prev.includes(t)
-                      ? prev.filter((x) => x !== t)
-                      : [...prev, t]
-                  )
-                )}
+                {editModalTab === 'teachers'
+                  ? renderTeacherBadges('main', modalSearch, editTeachers, (t) =>
+                      setEditTeachers((prev) =>
+                        prev.includes(t)
+                          ? prev.filter((x) => x !== t)
+                          : [...prev, t]
+                      )
+                    )
+                  : renderTeacherBadges(
+                      'host',
+                      modalSearch,
+                      editHosts,
+                      (t) =>
+                        setEditHosts((prev) =>
+                          prev.includes(t)
+                            ? prev.filter((x) => x !== t)
+                            : [...prev, t]
+                        ),
+                      {
+                        classes: (() => {
+                          const same = [editingCell.cls];
+                          const trimmed = editAct.trim();
+                          if (trimmed) {
+                            Object.entries(dayData.cells).forEach(([k, cell]) => {
+                              const [cChk, pStr] = k.split('_');
+                              if (
+                                parseInt(pStr, 10) === editingCell.period &&
+                                cChk !== editingCell.cls &&
+                                (cell.act || '').trim() === trimmed
+                              ) {
+                                same.push(cChk);
+                              }
+                            });
+                          }
+                          return same;
+                        })(),
+                        minP: editingCell.period,
+                        maxP: editingCell.period,
+                      }
+                    )}
               </div>
             </div>
 
-            <div className="p-4 border-t bg-slate-50 flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-500">
-                已選老師：{editTeachers.join('、') || '（未選擇）'}
-              </span>
+            <div className="p-4 border-t bg-slate-50 flex items-center justify-between gap-2 flex-wrap">
+              <div className="text-xs font-bold text-slate-500 space-y-0.5">
+                <div>入班老師：{editTeachers.join('、') || '（未選擇）'}</div>
+                <div className="text-amber-700">
+                  活動主持：{editHosts.join('、') || '（無）'}
+                </div>
+              </div>
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -1994,59 +2312,84 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
         </div>
       )}
 
-      {/* Pre-Assign Modal */}
-      {showPreAssignModal && (
+      {/* Host Selection Modal */}
+      {showHostModal && (
         <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-fadeIn">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden border border-slate-200">
-            <div className="p-4 border-b bg-slate-800 text-white flex justify-between items-center">
-              <h3 className="font-bold text-base">
-                預先指定負責老師（已顯示所選班別科任與班主任標記）
+            <div className="p-4 border-b bg-amber-600 text-white flex justify-between items-center">
+              <h3 className="font-bold text-base flex items-center gap-2">
+                <Mic size={18} />
+                選擇活動主持人（可多於一位 • 第 {Math.min(startP, endP)}–{Math.max(startP, endP)} 節）
               </h3>
               <button
-                onClick={() => setShowPreAssignModal(false)}
-                className="p-1 hover:bg-slate-700 rounded-full bg-transparent border-0 text-white"
+                onClick={() => setShowHostModal(false)}
+                className="p-1 hover:bg-amber-700 rounded-full bg-transparent border-0 text-white"
               >
                 <X size={18} />
               </button>
             </div>
 
+            <div className="px-4 py-2.5 bg-amber-50 border-b border-amber-100 text-xs text-amber-900 flex items-start gap-2">
+              <AlertTriangle size={15} className="text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-bold">防撞堂規則：</span>
+                若老師已獲編配至<span className="font-bold text-emerald-700">是次活動對象班別（{targetClasses.join('、')}）</span>，可同時兼任主持；若已編配至<span className="font-bold text-red-600">其他班別</span>則會標示「撞堂」並禁止選擇。選定後將於「人手分配」該節教師池自動隱藏。
+              </div>
+            </div>
+
             <div className="p-4 flex-1 overflow-y-auto space-y-3">
-              <div className="relative max-w-xs">
-                <Search
-                  size={14}
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  type="text"
-                  value={modalSearch}
-                  onChange={(e) => setModalSearch(e.target.value)}
-                  placeholder="搜尋老師..."
-                  className="w-full border rounded-lg pl-8 pr-3 py-1.5 text-xs outline-none focus:border-indigo-500"
-                />
+              <div className="flex items-center justify-between gap-2">
+                <div className="relative flex-1 max-w-xs">
+                  <Search
+                    size={14}
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+                  <input
+                    type="text"
+                    value={modalSearch}
+                    onChange={(e) => setModalSearch(e.target.value)}
+                    placeholder="搜尋老師..."
+                    className="w-full border rounded-lg pl-8 pr-3 py-1.5 text-xs outline-none focus:border-amber-500"
+                  />
+                </div>
+                {selectedHosts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedHosts([])}
+                    className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-bold"
+                  >
+                    清除已選主持
+                  </button>
+                )}
               </div>
               <div className="flex flex-wrap gap-2">
                 {renderTeacherBadges(
-                  'pre',
+                  'host',
                   modalSearch,
-                  preSelectedTeachers,
+                  selectedHosts,
                   (t) =>
-                    setPreSelectedTeachers((prev) =>
+                    setSelectedHosts((prev) =>
                       prev.includes(t)
                         ? prev.filter((x) => x !== t)
                         : [...prev, t]
-                    )
+                    ),
+                  {
+                    classes: targetClasses,
+                    minP: Math.min(startP, endP),
+                    maxP: Math.max(startP, endP),
+                  }
                 )}
               </div>
             </div>
 
             <div className="p-4 border-t bg-slate-50 flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-500">
-                已選：{preSelectedTeachers.join('、') || '（未選擇）'}
+              <span className="text-xs font-bold text-amber-800">
+                已選主持人：{selectedHosts.join('、') || '（未選擇）'}
               </span>
               <button
                 type="button"
-                onClick={() => setShowPreAssignModal(false)}
-                className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold"
+                onClick={() => setShowHostModal(false)}
+                className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold"
               >
                 確定
               </button>

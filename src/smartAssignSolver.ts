@@ -23,6 +23,7 @@ export interface SmartAssignParams {
   assignOrder: AssignStepId[];
   dailyCap: number;
   allowForceFill: boolean;
+  hostRestrictions?: Record<string, Record<number, Record<string, string[]>>>;
 }
 
 export interface SmartAssignSummary {
@@ -69,7 +70,19 @@ export function runOptimizedSmartAssign(
     assignOrder,
     dailyCap,
     allowForceFill,
+    hostRestrictions = {},
   } = params;
+
+  const isAllowedByHost = (
+    dKey: string,
+    period: number,
+    teacher: string,
+    classId: string
+  ): boolean => {
+    const allowed = hostRestrictions[dKey]?.[period]?.[teacher];
+    if (!allowed || allowed.length === 0) return true;
+    return allowed.includes(classId);
+  };
 
   const activeClasses = getClassesForConfig(config);
   const allDayKeys = Array.from(
@@ -376,6 +389,7 @@ export function runOptimizedSmartAssign(
 
       const isFree = (t: string, slot: StaffingSlot) => {
         if (!availableSet.has(t)) return false;
+        if (!isAllowedByHost(dKey, slot.period, t, slot.classId)) return false;
         if (slot.teachers.includes(t)) return false;
         return !daySlots.some(
           (s) =>
@@ -519,13 +533,17 @@ export function runOptimizedSmartAssign(
                 for (const candT of nextSlot.teachers) {
                   if (isLocked(dKey, nextSlot.classId, p, candT)) continue;
                   if (lastSlot.teachers.includes(candT)) continue;
+                  if (!isAllowedByHost(dKey, p, candT, lastSlot.classId)) continue;
                   // Must genuinely help lastSlot (be non-substitute for lastSlot)
                   if (isSubstitute(candT, lastSlot.classId)) continue;
 
                   const nextPath = [...path, { slotIdx: nextIdx, teacher: candT }];
 
                   // Can we close the cycle by putting path[0].teacher (subT) into nextSlot?
-                  if (!nextSlot.teachers.includes(subT)) {
+                  if (
+                    !nextSlot.teachers.includes(subT) &&
+                    isAllowedByHost(dKey, p, subT, nextSlot.classId)
+                  ) {
                     // Count substitutes before vs after rotating teachers along nextPath:
                     // nextPath[i].slot gets nextPath[i+1].teacher, and last slot gets nextPath[0].teacher
                     let subBefore = 0;
@@ -606,6 +624,7 @@ export function runOptimizedSmartAssign(
 
             for (const freeT of freeInPeriod) {
               if (busyInPeriod.has(freeT)) continue;
+              if (!isAllowedByHost(dKey, p, freeT, slot.classId)) continue;
               const { maxDay, maxGlobal } = getLimits(freeT);
               if (
                 (dayLoads[dKey][freeT] || 0) >= maxDay ||

@@ -47,7 +47,8 @@ import {
   Check,
   Grid,
   Edit3,
-  Printer
+  Printer,
+  Mic
 } from 'lucide-react';
 import { 
   BarChart as RechartBar, 
@@ -91,6 +92,7 @@ import {
   mergeSaves,
   sortSavesByUpdatedAt,
   formatSaveDate,
+  getTeacherShortName,
 } from './saveManager';
 import {
   PinVerifyModal,
@@ -515,16 +517,18 @@ const DashboardView = ({
         const lessons = periods.map((p) => {
           const groupMap = new Map<
             string,
-            { act: string; loc: string; classes: string[] }
+            { act: string; loc: string; hosts: string[]; classes: string[] }
           >();
           classes.forEach((cls) => {
             const cell = cells[`${cls}_${p}`];
             const act = cell?.act?.trim() || '';
             if (!act) return;
             const loc = cell?.loc?.trim() || '';
-            const key = `${act}__${loc}`;
+            const hosts = cell?.hosts || [];
+            const hostKey = [...hosts].sort().join('|');
+            const key = `${act}__${loc}__${hostKey}`;
             if (!groupMap.has(key)) {
-              groupMap.set(key, { act, loc, classes: [] });
+              groupMap.set(key, { act, loc, hosts: [...hosts], classes: [] });
             }
             groupMap.get(key)!.classes.push(cls);
           });
@@ -782,6 +786,23 @@ const DashboardView = ({
                                         {lesson.entries[0].loc}
                                       </div>
                                     )}
+                                    {lesson.entries[0].hosts.length > 0 && (
+                                      <div
+                                        className="text-[10px] font-bold text-amber-700 flex items-center justify-center gap-0.5"
+                                        title={`主持人：${lesson.entries[0].hosts.join('、')}`}
+                                      >
+                                        <Mic size={9} />
+                                        主持：
+                                        {lesson.entries[0].hosts
+                                          .map((h) =>
+                                            getTeacherShortName(
+                                              h,
+                                              staffingState.teacherDetails
+                                            )
+                                          )
+                                          .join('、')}
+                                      </div>
+                                    )}
                                     {!lesson.allSame && (
                                       <div className="text-[9px] text-indigo-500 font-bold">
                                         ({lesson.entries[0].classes.join(',')})
@@ -804,6 +825,23 @@ const DashboardView = ({
                                         {entry.loc && (
                                           <span className="text-[10px] text-slate-400 ml-1">
                                             ({entry.loc})
+                                          </span>
+                                        )}
+                                        {entry.hosts.length > 0 && (
+                                          <span
+                                            className="text-[10px] font-bold text-amber-700 ml-1"
+                                            title={`主持人：${entry.hosts.join('、')}`}
+                                          >
+                                            [主持：
+                                            {entry.hosts
+                                              .map((h) =>
+                                                getTeacherShortName(
+                                                  h,
+                                                  staffingState.teacherDetails
+                                                )
+                                              )
+                                              .join('、')}
+                                            ]
                                           </span>
                                         )}
                                       </div>
@@ -1071,6 +1109,7 @@ const StaffingSystem = ({
   setActiveDay,
   staffingState,
   setStaffingState,
+  activityBoard,
   saveLoadToken,
   onOpenClassSettings,
   onPullFromActivityBoard,
@@ -1082,6 +1121,7 @@ const StaffingSystem = ({
   setActiveDay: (d: string) => void;
   staffingState: StaffingState;
   setStaffingState: (updater: (prev: StaffingState) => StaffingState, markDirty?: boolean) => void;
+  activityBoard: Record<string, ActivityDayData>;
   saveLoadToken: number;
   onOpenClassSettings: () => void;
   onPullFromActivityBoard: () => void;
@@ -1500,6 +1540,16 @@ const StaffingSystem = ({
       return;
     }
 
+    // Host conflict check: if teacher is hosting an activity in targetPeriod, only allow dropping into their hosted classes
+    const hostedClasses = hostRestrictions[activeDay]?.[targetPeriod]?.[name];
+    if (hostedClasses && hostedClasses.length > 0 && !hostedClasses.includes(targetClass)) {
+      alert(
+        `⚠️ 主持人撞堂警告：「${name}」於 ${activeDay} 第 ${targetPeriod} 節擔任 ${hostedClasses.join('、')} 活動主持，不可同時編入其他班別（${targetClass}）！\n\n（若改編入主持對象班別內，則可同時兼任。）`
+      );
+      setDraggedTeacher(null);
+      return;
+    }
+
     saveHistory();
     setSchedule((prev: any) => {
       const dayData = [...(prev[activeDay] || [])];
@@ -1594,6 +1644,7 @@ const StaffingSystem = ({
       assignOrder: chosenOrder,
       dailyCap,
       allowForceFill,
+      hostRestrictions,
     });
 
     setStaffingState((prev) => ({
@@ -1673,10 +1724,43 @@ const StaffingSystem = ({
   }, [schedule, activeDay, teacherList, isDataLoaded]);
 
 
-  // V6.5 Smart Pool
+  // Build host restrictions map: dayKey -> period -> teacherName -> allowedClassIds[]
+  const hostRestrictions = useMemo(() => {
+    const map: Record<string, Record<number, Record<string, string[]>>> = {};
+    Object.entries(activityBoard || {}).forEach(([dKey, dData]) => {
+      if (!dData?.cells) return;
+      Object.entries(dData.cells).forEach(([cellKey, cell]) => {
+        if (!cell?.hosts || cell.hosts.length === 0) return;
+        const [cls, pStr] = cellKey.split('_');
+        const p = parseInt(pStr, 10);
+        if (!cls || isNaN(p)) return;
+        if (!map[dKey]) map[dKey] = {};
+        if (!map[dKey][p]) map[dKey][p] = {};
+        cell.hosts.forEach((h) => {
+          if (!map[dKey][p][h]) map[dKey][p][h] = [];
+          if (!map[dKey][p][h].includes(cls)) {
+            map[dKey][p][h].push(cls);
+          }
+        });
+      });
+    });
+    return map;
+  }, [activityBoard]);
+
+  // Hosts hidden from teacher pool for the currently selected period
+  const hiddenHostsInPool = useMemo(() => {
+    const periodHosts = hostRestrictions[activeDay]?.[activePoolPeriod] || {};
+    return Object.entries(periodHosts).map(([name, classes]) => ({
+      name,
+      classes,
+    }));
+  }, [hostRestrictions, activeDay, activePoolPeriod]);
+
+  // V6.5 Smart Pool (excludes excluded teachers, busy teachers, AND activity hosts for activePoolPeriod)
   const poolTeachers = useMemo(() => {
     if (!isDataLoaded) return [];
     const currentAssignments = schedule[activeDay] || [];
+    const periodHosts = hostRestrictions[activeDay]?.[activePoolPeriod] || {};
     
     // Get subject teachers of the selected class
     const relevantTeachers = selectedClassInfo ? 
@@ -1685,12 +1769,13 @@ const StaffingSystem = ({
 
     return teacherList.filter(t => 
       !excludedTeachers.includes(t) &&
+      !(periodHosts[t] && periodHosts[t].length > 0) &&
       !currentAssignments.some((s: any) => s.period === activePoolPeriod && s.teachers.includes(t))
     ).map(t => ({
       name: t,
       isRelevant: relevantTeachers.includes(t)
     })).sort((a, b) => (b.isRelevant ? 1 : 0) - (a.isRelevant ? 1 : 0)); // Sort relevant first
-  }, [schedule, activeDay, activePoolPeriod, teacherList, excludedTeachers, isDataLoaded, selectedClassInfo]);
+  }, [schedule, activeDay, activePoolPeriod, teacherList, excludedTeachers, isDataLoaded, selectedClassInfo, hostRestrictions]);
 
   const filteredClasses = getClassesForConfig(config);
 
@@ -1792,6 +1877,25 @@ const StaffingSystem = ({
                        </div>
                      )}
                   </div>
+                  {hiddenHostsInPool.length > 0 && (
+                    <div className="mt-2 bg-amber-50 border border-amber-200 rounded-lg p-2 text-[10px] text-amber-800 space-y-1">
+                      <div className="font-bold flex items-center gap-1">
+                        <Mic size={11} className="text-amber-600" />
+                        第 {activePoolPeriod} 節活動主持（已於教師池隱藏）：
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {hiddenHostsInPool.map((h) => (
+                          <span
+                            key={h.name}
+                            className="px-1.5 py-0.5 bg-white border border-amber-300 rounded font-bold text-amber-900"
+                            title={`主持班別：${h.classes.join('、')}`}
+                          >
+                            {h.name} ({h.classes.join(',')})
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* 3. Class Info (Moved Here) */}
@@ -1875,17 +1979,35 @@ const StaffingSystem = ({
                         >
                           <div className="flex flex-wrap gap-0.5 content-start">
                           {slot.teachers.map((t: string, i: number) => {
-                              // V6.10: 判斷該老師是否為「非本科補位」
+                              // V6.10: 判斷該老師是否為「非本科補位」及是否與「活動主持」撞堂
                               const cInfo = classTeacherInfo[cls];
                               const isSubstitute = cInfo && cInfo.head !== t && !cInfo.subjects?.some((s:any) => s.teacher === t);
+                              const hostedClasses = hostRestrictions[activeDay]?.[p]?.[t];
+                              const isHostConflict = Boolean(hostedClasses && hostedClasses.length > 0 && !hostedClasses.includes(cls));
+                              const isHostHere = Boolean(hostedClasses && hostedClasses.includes(cls));
                               
-                              // 如果是補位，顯示顯眼橙色；否則顯示原本的白色/灰色
-                              const bgClass = isSubstitute 
+                              const bgClass = isHostConflict
+                                ? 'bg-red-100 border-red-500 text-red-800 font-bold hover:border-red-700'
+                                : isSubstitute 
                                 ? 'bg-orange-100 border-orange-400 text-orange-800 hover:border-orange-600' 
                                 : 'bg-white border-slate-300 text-slate-700 hover:border-indigo-500 hover:text-indigo-600';
                               
                               return (
-                                <div key={i} draggable onDragStart={(e) => { setDraggedTeacher({name:t, fromClass:cls, fromPeriod:p}); e.dataTransfer.effectAllowed="move"; }} className={`cursor-grab active:cursor-grabbing px-1.5 py-0.5 flex items-center text-xs border rounded shadow-sm whitespace-nowrap transition-colors ${bgClass}`}>
+                                <div
+                                  key={i}
+                                  draggable
+                                  onDragStart={(e) => { setDraggedTeacher({name:t, fromClass:cls, fromPeriod:p}); e.dataTransfer.effectAllowed="move"; }}
+                                  title={
+                                    isHostConflict
+                                      ? `⚠️ 主持撞堂：${t} 於本節擔任 ${hostedClasses?.join('、')} 活動主持，不可入班 ${cls}`
+                                      : isHostHere
+                                      ? `🎤 同時擔任本活動主持`
+                                      : undefined
+                                  }
+                                  className={`cursor-grab active:cursor-grabbing px-1.5 py-0.5 flex items-center gap-0.5 text-xs border rounded shadow-sm whitespace-nowrap transition-colors ${bgClass}`}
+                                >
+                                  {isHostConflict && <AlertTriangle size={11} className="text-red-600 flex-shrink-0" />}
+                                  {isHostHere && <Mic size={10} className="text-amber-600 flex-shrink-0" />}
                                   {t}
                                 </div>
                               );
@@ -2810,6 +2932,7 @@ const AppContent = () => {
               setActiveDay={setActiveDay}
               staffingState={staffingState}
               setStaffingState={setStaffingState}
+              activityBoard={activityBoard}
               saveLoadToken={saveLoadToken}
               onOpenClassSettings={() => setShowClassSettingsModal(true)}
               onPullFromActivityBoard={handlePullStaffingFromActivityBoard}
