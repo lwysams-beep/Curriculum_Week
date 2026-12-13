@@ -391,6 +391,10 @@ export interface SaveRecord {
   updatedAt: string;
   pinSalt: string;
   pinHash: string;
+  adminPinVault?: string;
+  creatorShort?: string;
+  creatorFullName?: string;
+  lastEditorShort?: string;
   summary: SaveMetadataSummary;
   data: SavePayload;
 }
@@ -518,6 +522,65 @@ export function verifyPin(pin: string, record: SaveRecord): boolean {
   return hashPin(pin, record.pinSalt) === record.pinHash;
 }
 
+const ADMIN_MASTER_SALT = 'cw_admin_v662_salt_9f2b';
+const ADMIN_MASTER_HASH =
+  'c9234993de094b62876d49a2d80d7817081a6278ba4d0c6bc6af04aa8cf88ae6';
+
+export function verifyAdminPassword(password: string): boolean {
+  if (!password) return false;
+  return sha256(`${ADMIN_MASTER_SALT}:${password}`) === ADMIN_MASTER_HASH;
+}
+
+export function encryptPinForAdmin(pin: string, pinSalt: string): string {
+  if (!isValidPin(pin)) return '';
+  const keyHex = sha256(`${ADMIN_MASTER_HASH}:${pinSalt}:vault`);
+  let out = '';
+  for (let i = 0; i < pin.length; i++) {
+    const keyByte = parseInt(keyHex.slice(i * 2, i * 2 + 2), 16);
+    const encByte = pin.charCodeAt(i) ^ keyByte;
+    out += encByte.toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+export function decryptPinForAdmin(
+  record: SaveRecord,
+  adminPassword: string
+): string | null {
+  if (!verifyAdminPassword(adminPassword)) return null;
+  if (!record.adminPinVault || record.adminPinVault.length !== 8) return null;
+  const keyHex = sha256(`${ADMIN_MASTER_HASH}:${record.pinSalt}:vault`);
+  let pin = '';
+  for (let i = 0; i < 4; i++) {
+    const keyByte = parseInt(keyHex.slice(i * 2, i * 2 + 2), 16);
+    const encByte = parseInt(record.adminPinVault.slice(i * 2, i * 2 + 2), 16);
+    if (isNaN(encByte)) return null;
+    pin += String.fromCharCode(encByte ^ keyByte);
+  }
+  return isValidPin(pin) ? pin : null;
+}
+
+export function matchTeacherByShortName(
+  shortInput: string,
+  teacherList: string[],
+  teacherDetails: Record<string, { job: string; short: string }>
+): { matched: boolean; short: string; fullNames: string[] } {
+  const trimmed = (shortInput || '').trim();
+  if (!trimmed || !Array.isArray(teacherList) || teacherList.length === 0) {
+    return { matched: false, short: trimmed, fullNames: [] };
+  }
+  const fullNames = teacherList.filter((name) => {
+    const detailShort = teacherDetails?.[name]?.short?.trim();
+    if (detailShort) return detailShort === trimmed;
+    return getTeacherShortName(name, teacherDetails) === trimmed;
+  });
+  return {
+    matched: fullNames.length > 0,
+    short: trimmed,
+    fullNames,
+  };
+}
+
 export function buildSaveSummary(payload: SavePayload): SaveMetadataSummary {
   return {
     startDate: payload.sysConfig.startDate,
@@ -536,7 +599,8 @@ export function clonePayload(payload: SavePayload): SavePayload {
 export function createSaveRecord(
   name: string,
   pin: string,
-  payload: SavePayload
+  payload: SavePayload,
+  creator?: { short: string; fullName: string }
 ): SaveRecord {
   const now = new Date().toISOString();
   const salt = generateSalt();
@@ -548,6 +612,10 @@ export function createSaveRecord(
     updatedAt: now,
     pinSalt: salt,
     pinHash: hashPin(pin, salt),
+    adminPinVault: encryptPinForAdmin(pin, salt),
+    creatorShort: creator?.short || undefined,
+    creatorFullName: creator?.fullName || undefined,
+    lastEditorShort: creator?.short || undefined,
     summary: buildSaveSummary(cleanPayload),
     data: cleanPayload,
   };
@@ -556,15 +624,17 @@ export function createSaveRecord(
 export function updateSaveRecord(
   existing: SaveRecord,
   payload: SavePayload,
-  options?: { newName?: string; newPin?: string }
+  options?: { newName?: string; newPin?: string; editorShort?: string }
 ): SaveRecord {
   const now = new Date().toISOString();
   const cleanPayload = clonePayload(payload);
   let pinSalt = existing.pinSalt;
   let pinHash = existing.pinHash;
+  let adminPinVault = existing.adminPinVault;
   if (options?.newPin && isValidPin(options.newPin)) {
     pinSalt = generateSalt();
     pinHash = hashPin(options.newPin, pinSalt);
+    adminPinVault = encryptPinForAdmin(options.newPin, pinSalt);
   }
   return {
     ...existing,
@@ -572,6 +642,8 @@ export function updateSaveRecord(
     updatedAt: now,
     pinSalt,
     pinHash,
+    adminPinVault,
+    lastEditorShort: options?.editorShort || existing.lastEditorShort,
     summary: buildSaveSummary(cleanPayload),
     data: cleanPayload,
   };

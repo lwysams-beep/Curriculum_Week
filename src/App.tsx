@@ -48,7 +48,9 @@ import {
   Grid,
   Edit3,
   Printer,
-  Mic
+  Mic,
+  ShieldCheck,
+  Unlock
 } from 'lucide-react';
 import { 
   BarChart as RechartBar, 
@@ -98,6 +100,9 @@ import {
   PinVerifyModal,
   SaveFormModal,
   SaveManagerModal,
+  DeleteSaveVerifyModal,
+  AdminPinRevealModal,
+  UserIdentity,
 } from './components/SaveModals';
 import { ClassSettingsModal } from './components/ClassSettingsModal';
 import { ActivityDaySystem } from './components/ActivityDaySystem';
@@ -240,14 +245,16 @@ const SetupWizard = ({
 }: {
   onComplete: (config: SysConfig) => void;
   saves: SaveRecord[];
-  onLoadSave: (save: SaveRecord) => void;
+  onLoadSave: (save: SaveRecord, identity?: UserIdentity) => void;
   onDeleteSave: (save: SaveRecord) => void;
 }) => {
   const [selectedGrades, setSelectedGrades] = useState<string[]>(['P1', 'P2', 'P3', 'P4', 'P5', 'P6']);
   const [daysCount, setDaysCount] = useState(4);
   const [periodsCount, setPeriodsCount] = useState(6);
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]); 
-  const [pendingPinAction, setPendingPinAction] = useState<{ type: 'load' | 'delete'; save: SaveRecord } | null>(null);
+  const [pendingLoadSave, setPendingLoadSave] = useState<SaveRecord | null>(null);
+  const [pendingDeleteSave, setPendingDeleteSave] = useState<SaveRecord | null>(null);
+  const [revealingPinSave, setRevealingPinSave] = useState<SaveRecord | null>(null);
 
   const toggleGrade = (grade: string) => {
     setSelectedGrades(prev => prev.includes(grade) ? prev.filter(g => g !== grade) : [...prev, grade].sort());
@@ -258,8 +265,8 @@ const SetupWizard = ({
       <div className="w-full max-w-[1600px] bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-200 p-6 md:p-10 flex flex-col justify-center animate-fadeIn">
         <div className="mb-8 text-center">
           <div className="inline-block bg-indigo-600 p-3.5 rounded-2xl mb-3 shadow-lg shadow-indigo-200"><Brain size={40} className="text-white" /></div>
-          <h1 className="text-3xl md:text-4xl font-black text-slate-800 mb-1.5 tracking-tight">活動日編排系統 <span className="text-indigo-600">V6.61</span></h1>
-          <p className="text-slate-500 font-medium text-sm">Smart Pool Sync • 4-Digit PIN Saves • Cloud Deep</p>
+          <h1 className="text-3xl md:text-4xl font-black text-slate-800 mb-1.5 tracking-tight">活動日編排系統 <span className="text-indigo-600">V6.62</span></h1>
+          <p className="text-slate-500 font-medium text-sm">Smart Pool Sync • Creator-Verified Saves • Live Collaboration Lock</p>
           <div className="mt-3 flex justify-center">
             <div className={`inline-flex items-center gap-2 text-xs px-3 py-1 rounded-full border font-bold ${isFirebaseReady ? 'bg-green-50 text-green-700 border-green-200' : 'bg-orange-50 text-orange-700 border-orange-200'}`}>
                <Cloud size={14}/>
@@ -298,9 +305,14 @@ const SetupWizard = ({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <Lock size={14} className="text-indigo-600 flex-shrink-0" />
                           <span className="font-bold text-slate-800 truncate">{save.name}</span>
+                          {save.creatorShort && (
+                            <span className="px-2 py-0.5 text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 rounded-full">
+                              建立人：{save.creatorShort}
+                            </span>
+                          )}
                         </div>
                         <div className="flex flex-wrap gap-1.5 mt-2 text-[11px]">
                           <span className="bg-slate-100 text-slate-600 px-2 py-0.5 rounded font-medium">{save.summary.startDate}</span>
@@ -315,16 +327,23 @@ const SetupWizard = ({
 
                       <div className="flex items-center gap-1.5 flex-shrink-0">
                         <button
-                          onClick={() => setPendingPinAction({ type: 'load', save })}
+                          onClick={() => setPendingLoadSave(save)}
                           className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow-sm"
                         >
                           <KeyRound size={13} />
                           載入
                         </button>
                         <button
-                          onClick={() => setPendingPinAction({ type: 'delete', save })}
+                          onClick={() => setRevealingPinSave(save)}
+                          className="p-2 bg-slate-800 hover:bg-black text-amber-300 rounded-lg transition-colors"
+                          title="管理員查詢此存檔密碼"
+                        >
+                          <ShieldCheck size={14} />
+                        </button>
+                        <button
+                          onClick={() => setPendingDeleteSave(save)}
                           className="p-2 bg-slate-100 hover:bg-red-50 text-slate-400 hover:text-red-600 rounded-lg transition-colors"
-                          title="刪除存檔"
+                          title="刪除存檔（僅限建立人或管理員）"
                         >
                           <Trash2 size={14} />
                         </button>
@@ -387,27 +406,38 @@ const SetupWizard = ({
         </div>
       </div>
 
-      {pendingPinAction && (
+      {pendingLoadSave && (
         <PinVerifyModal
-          save={pendingPinAction.save}
-          actionTitle={pendingPinAction.type === 'load' ? '解鎖並載入存檔' : '刪除存檔'}
-          actionDescription={
-            pendingPinAction.type === 'load'
-              ? '載入後將直接恢復此存檔的所有時間、教師名單、已排除名單及編配表。'
-              : '刪除後無法復原，請輸入 4 位密碼確認刪除。'
-          }
-          confirmLabel={pendingPinAction.type === 'delete' ? '驗證並刪除' : '解鎖載入'}
-          confirmDanger={pendingPinAction.type === 'delete'}
-          onVerifySuccess={() => {
-            const { type, save } = pendingPinAction;
-            setPendingPinAction(null);
-            if (type === 'load') {
-              onLoadSave(save);
-            } else {
-              onDeleteSave(save);
-            }
+          save={pendingLoadSave}
+          requireUserShort
+          actionTitle="解鎖並載入存檔"
+          actionDescription="載入後將直接恢復此存檔的所有時間、教師名單、已排除名單及編配表。"
+          confirmLabel="解鎖載入"
+          onVerifySuccess={(identity) => {
+            const target = pendingLoadSave;
+            setPendingLoadSave(null);
+            onLoadSave(target, identity);
           }}
-          onClose={() => setPendingPinAction(null)}
+          onClose={() => setPendingLoadSave(null)}
+        />
+      )}
+
+      {pendingDeleteSave && (
+        <DeleteSaveVerifyModal
+          save={pendingDeleteSave}
+          onVerifySuccess={() => {
+            const target = pendingDeleteSave;
+            setPendingDeleteSave(null);
+            onDeleteSave(target);
+          }}
+          onClose={() => setPendingDeleteSave(null)}
+        />
+      )}
+
+      {revealingPinSave && (
+        <AdminPinRevealModal
+          save={revealingPinSave}
+          onClose={() => setRevealingPinSave(null)}
         />
       )}
     </div>
@@ -2153,6 +2183,88 @@ const AppContent = () => {
   const [showVenueEditorModal, setShowVenueEditorModal] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  // V6.62: Live Collaboration Presence + Mode 2 Single-Editor Lock
+  const sessionIdRef = useRef<string>('');
+  if (!sessionIdRef.current) {
+    try {
+      const existing = sessionStorage.getItem('cw_session_id');
+      if (existing) {
+        sessionIdRef.current = existing;
+      } else {
+        const created = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        sessionStorage.setItem('cw_session_id', created);
+        sessionIdRef.current = created;
+      }
+    } catch {
+      sessionIdRef.current = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+  }
+  const sessionId = sessionIdRef.current;
+
+  const [currentUser, setCurrentUser] = useState<UserIdentity | null>(null);
+  const [collaborators, setCollaborators] = useState<
+    {
+      sessionId: string;
+      userShort: string;
+      userFullName: string;
+      activeTab: string;
+      lastSeen: number;
+      isEditing: boolean;
+      color: string;
+    }[]
+  >([]);
+  const [editLock, setEditLock] = useState<{
+    holderSessionId: string;
+    holderShort: string;
+    holderFullName: string;
+    acquiredAt: number;
+    lastSeen: number;
+  } | null>(null);
+  const editLockRef = useRef(editLock);
+  editLockRef.current = editLock;
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  const LOCK_STALE_MS = 65000;
+  const AVATAR_COLORS = [
+    'bg-indigo-600',
+    'bg-emerald-600',
+    'bg-amber-600',
+    'bg-rose-600',
+    'bg-cyan-600',
+    'bg-violet-600',
+    'bg-teal-600',
+  ];
+  const getAvatarColor = (seed: string) => {
+    let h = 0;
+    for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+    return AVATAR_COLORS[h % AVATAR_COLORS.length];
+  };
+  const TAB_LABELS: Record<string, string> = {
+    dashboard: '總覽儀表板',
+    staff: '人手分配',
+    venue: '地點分配',
+    'activity-board': '整合課表',
+  };
+
+  const isReadOnly = Boolean(
+    activeSaveId &&
+      isFirebaseReady &&
+      db &&
+      editLock &&
+      editLock.holderSessionId !== sessionId &&
+      nowTick - editLock.lastSeen < LOCK_STALE_MS
+  );
+  const isReadOnlyRef = useRef(isReadOnly);
+  isReadOnlyRef.current = isReadOnly;
+
+  const activeCollaborators = useMemo(
+    () =>
+      collaborators
+        .filter((c) => nowTick - c.lastSeen < LOCK_STALE_MS)
+        .sort((a, b) => (a.sessionId === sessionId ? -1 : b.sessionId === sessionId ? 1 : a.userShort.localeCompare(b.userShort))),
+    [collaborators, nowTick, sessionId]
+  );
+
   const user = useAuth();
 
   const showToast = (msg: string) => {
@@ -2164,6 +2276,239 @@ const AppContent = () => {
     const t = setTimeout(() => setToastMessage(null), 5500);
     return () => clearTimeout(t);
   }, [toastMessage]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Real-time Firestore Presence & Single-Editor Lock (Mode 2)
+  useEffect(() => {
+    if (!isSystemStarted || !activeSaveId || !isFirebaseReady || !db) {
+      setCollaborators([]);
+      setEditLock(null);
+      return;
+    }
+
+    const myShort = currentUser?.short || '訪';
+    const myFullName = currentUser?.fullName || myShort;
+    const myColor = getAvatarColor(myShort + sessionId);
+    const presenceCol = collection(
+      db,
+      'artifacts',
+      appId,
+      'public',
+      'data',
+      'saves',
+      activeSaveId,
+      'presence'
+    );
+    const myPresenceDoc = doc(
+      db,
+      'artifacts',
+      appId,
+      'public',
+      'data',
+      'saves',
+      activeSaveId,
+      'presence',
+      sessionId
+    );
+    const lockDocRef = doc(
+      db,
+      'artifacts',
+      appId,
+      'public',
+      'data',
+      'saves',
+      activeSaveId,
+      'meta',
+      'editLock'
+    );
+
+    const writePresence = () => {
+      setDoc(myPresenceDoc, {
+        sessionId,
+        userShort: myShort,
+        userFullName: myFullName,
+        activeTab,
+        lastSeen: Date.now(),
+        isEditing: editLockRef.current?.holderSessionId === sessionId,
+        color: myColor,
+      }).catch(() => {});
+
+      if (editLockRef.current?.holderSessionId === sessionId) {
+        setDoc(lockDocRef, {
+          ...editLockRef.current,
+          holderShort: myShort,
+          holderFullName: myFullName,
+          lastSeen: Date.now(),
+        }).catch(() => {});
+      }
+    };
+
+    writePresence();
+    const hb = setInterval(writePresence, 20000);
+
+    const unsubPresence = onSnapshot(
+      presenceCol,
+      (snap: any) => {
+        const list: any[] = [];
+        snap.forEach((d: any) => {
+          const val = d.data();
+          if (val && val.sessionId) list.push(val);
+        });
+        setCollaborators(list);
+        setNowTick(Date.now());
+      },
+      () => {}
+    );
+
+    const unsubLock = onSnapshot(
+      lockDocRef,
+      (snap: any) => {
+        const now = Date.now();
+        if (!snap.exists()) {
+          // No active lock: claim it automatically
+          const newLock = {
+            holderSessionId: sessionId,
+            holderShort: myShort,
+            holderFullName: myFullName,
+            acquiredAt: now,
+            lastSeen: now,
+          };
+          setEditLock(newLock);
+          setDoc(lockDocRef, newLock).catch(() => {});
+          return;
+        }
+        const data = snap.data();
+        if (!data?.holderSessionId || now - (data.lastSeen || 0) >= LOCK_STALE_MS) {
+          // Stale lock: take over automatically
+          const newLock = {
+            holderSessionId: sessionId,
+            holderShort: myShort,
+            holderFullName: myFullName,
+            acquiredAt: now,
+            lastSeen: now,
+          };
+          setEditLock(newLock);
+          setDoc(lockDocRef, newLock).catch(() => {});
+          return;
+        }
+        setEditLock(data);
+        setNowTick(now);
+      },
+      () => {}
+    );
+
+    const cleanupPresenceAndLock = () => {
+      deleteDoc(myPresenceDoc).catch(() => {});
+      if (editLockRef.current?.holderSessionId === sessionId) {
+        deleteDoc(lockDocRef).catch(() => {});
+      }
+    };
+
+    window.addEventListener('beforeunload', cleanupPresenceAndLock);
+
+    return () => {
+      clearInterval(hb);
+      window.removeEventListener('beforeunload', cleanupPresenceAndLock);
+      unsubPresence();
+      unsubLock();
+      cleanupPresenceAndLock();
+    };
+  }, [isSystemStarted, activeSaveId, user, currentUser?.short, currentUser?.fullName]);
+
+  // Update activeTab in presence doc when switching tabs
+  useEffect(() => {
+    if (!isSystemStarted || !activeSaveId || !isFirebaseReady || !db) return;
+    const myShort = currentUser?.short || '訪';
+    const myFullName = currentUser?.fullName || myShort;
+    const myPresenceDoc = doc(
+      db,
+      'artifacts',
+      appId,
+      'public',
+      'data',
+      'saves',
+      activeSaveId,
+      'presence',
+      sessionId
+    );
+    setDoc(myPresenceDoc, {
+      sessionId,
+      userShort: myShort,
+      userFullName: myFullName,
+      activeTab,
+      lastSeen: Date.now(),
+      isEditing: editLockRef.current?.holderSessionId === sessionId,
+      color: getAvatarColor(myShort + sessionId),
+    }).catch(() => {});
+  }, [activeTab]);
+
+  const handleTakeOverEditLock = async () => {
+    if (!activeSaveId || !isFirebaseReady || !db) return;
+    const holderLabel = editLock?.holderShort || '其他同事';
+    if (
+      !window.confirm(
+        `確定要從「${holderLabel}」接手編輯權嗎？\n\n接手後系統會自動載入最新存檔版本，對方將切換為唯讀模式。`
+      )
+    ) {
+      return;
+    }
+    const now = Date.now();
+    const myShort = currentUser?.short || '訪';
+    const myFullName = currentUser?.fullName || myShort;
+    const lockDocRef = doc(
+      db,
+      'artifacts',
+      appId,
+      'public',
+      'data',
+      'saves',
+      activeSaveId,
+      'meta',
+      'editLock'
+    );
+    const newLock = {
+      holderSessionId: sessionId,
+      holderShort: myShort,
+      holderFullName: myFullName,
+      acquiredAt: now,
+      lastSeen: now,
+    };
+    setEditLock(newLock);
+    await setDoc(lockDocRef, newLock).catch(() => {});
+
+    // Reload latest save payload so we start from freshest saved version
+    const latest = saves.find((s) => s.id === activeSaveId);
+    if (latest) {
+      const payload = JSON.parse(JSON.stringify(latest.data)) as SavePayload;
+      setSysConfig(payload.sysConfig);
+      setActiveDay(payload.activeDay || 'Day 1');
+      setStaffingStateRaw({
+        ...createDefaultStaffingState(),
+        ...(payload.staffing || {}),
+      });
+      setVenueScheduleRaw(payload.venueSchedule || {});
+      setVenueOccupiedRaw(payload.venueOccupied || {});
+      setActivityBoardRaw(payload.activityBoard || {});
+      setIsTwoWaySynced(Boolean(payload.isTwoWaySynced));
+      setHasUnsavedChanges(false);
+      setSaveLoadToken((t) => t + 1);
+    }
+    showToast(`🔓 已接手編輯權，並已同步「${latest?.name || '此存檔'}」最新版本`);
+  };
+
+  const guardReadOnly = (): boolean => {
+    if (isReadOnlyRef.current) {
+      showToast(
+        `🔒 目前由「${editLockRef.current?.holderShort || '其他同事'}」編輯中（唯讀模式），如需修改請先按上方「接手編輯」`
+      );
+      return true;
+    }
+    return false;
+  };
 
   // Sync saves with Firebase Firestore if available (localStorage remains instant primary)
   useEffect(() => {
@@ -2214,6 +2559,7 @@ const AppContent = () => {
     updater: (prev: StaffingState) => StaffingState,
     markDirty = true
   ) => {
+    if (markDirty && guardReadOnly()) return;
     setStaffingStateRaw((prev) => {
       const next = updater(prev);
       if (next !== prev && markDirty) {
@@ -2254,6 +2600,7 @@ const AppContent = () => {
   };
 
   const setVenueSchedule = (updater: any, markDirty = true) => {
+    if (markDirty && guardReadOnly()) return;
     setVenueScheduleRaw((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
       if (next !== prev && markDirty) {
@@ -2318,6 +2665,7 @@ const AppContent = () => {
       | ((prev: Record<string, ActivityDayData>) => Record<string, ActivityDayData>),
     markDirty = true
   ) => {
+    if (markDirty && guardReadOnly()) return;
     setActivityBoardRaw((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
       if (next !== prev && markDirty) {
@@ -2411,6 +2759,7 @@ const AppContent = () => {
         ) => Record<string, Record<string, Record<number, VenueOccupyInfo>>>),
     markDirty = true
   ) => {
+    if (markDirty && guardReadOnly()) return;
     setVenueOccupiedRaw((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
       if (next !== prev && markDirty) {
@@ -2468,7 +2817,7 @@ const AppContent = () => {
     setIsSystemStarted(true);
   };
 
-  const handleLoadSave = (save: SaveRecord) => {
+  const handleLoadSave = (save: SaveRecord, identity?: UserIdentity) => {
     const payload = JSON.parse(JSON.stringify(save.data)) as SavePayload;
     setSysConfig(payload.sysConfig);
     setActiveDay(payload.activeDay || 'Day 1');
@@ -2482,15 +2831,27 @@ const AppContent = () => {
     setActivityBoardRaw(payload.activityBoard || {});
     setIsTwoWaySynced(Boolean(payload.isTwoWaySynced));
     setActiveSaveId(save.id);
+    if (identity) {
+      setCurrentUser(identity);
+    }
     setHasUnsavedChanges(false);
     setSaveLoadToken((t) => t + 1);
     setIsSystemStarted(true);
-    showToast(`🔓 已載入存檔「${save.name}」`);
+    showToast(
+      `🔓 已載入存檔「${save.name}」${identity ? `（登入身分：${identity.short}）` : ''}`
+    );
   };
 
-  const handleCreateSave = async (name: string, pin: string) => {
+  const handleCreateSave = async (
+    name: string,
+    pin: string,
+    creator?: UserIdentity
+  ) => {
     if (!sysConfig) return;
-    const record = createSaveRecord(name, pin, buildCurrentPayload());
+    const record = createSaveRecord(name, pin, buildCurrentPayload(), creator);
+    if (creator) {
+      setCurrentUser(creator);
+    }
     setSaves((prev) => {
       const next = sortSavesByUpdatedAt([record, ...prev]);
       persistLocalSaves(next);
@@ -2501,14 +2862,17 @@ const AppContent = () => {
     const cloudOk = await syncRecordToCloud(record);
     showToast(
       cloudOk
-        ? `✅ 已建立加密存檔「${record.name}」（本機 + 雲端）`
-        : `✅ 已建立加密存檔「${record.name}」（本機）`
+        ? `✅ 已建立加密存檔「${record.name}」（建立人：${creator?.short || '已核對'}｜本機 + 雲端）`
+        : `✅ 已建立加密存檔「${record.name}」（建立人：${creator?.short || '已核對'}｜本機）`
     );
   };
 
   const handleOverwriteSave = async (target: SaveRecord) => {
     if (!sysConfig) return;
-    const updated = updateSaveRecord(target, buildCurrentPayload());
+    if (target.id === activeSaveId && guardReadOnly()) return;
+    const updated = updateSaveRecord(target, buildCurrentPayload(), {
+      editorShort: currentUser?.short,
+    });
     setSaves((prev) => {
       const next = sortSavesByUpdatedAt(
         prev.map((s) => (s.id === updated.id ? updated : s))
@@ -2529,6 +2893,7 @@ const AppContent = () => {
   const handleQuickSave = () => {
     const current = saves.find((s) => s.id === activeSaveId);
     if (current) {
+      if (guardReadOnly()) return;
       handleOverwriteSave(current);
     } else {
       setShowCreateSaveModal(true);
@@ -2697,11 +3062,13 @@ const AppContent = () => {
   };
 
   const handleUpdateEventName = (eventName: string) => {
+    if (guardReadOnly()) return;
     setSysConfig((prev) => (prev ? { ...prev, eventName } : prev));
     setHasUnsavedChanges(true);
   };
 
   const handleUpdateGradeRemark = (grade: string, remark: string) => {
+    if (guardReadOnly()) return;
     setSysConfig((prev) =>
       prev
         ? {
@@ -2872,7 +3239,7 @@ const AppContent = () => {
             <ArrowLeft size={14} /> 切換存檔 / 主頁
           </button>
           <div className="text-[10px] text-slate-400 text-center flex flex-col items-center gap-0.5">
-            <span>V6.61 Final</span>
+            <span>V6.62 Final</span>
             <span className={`flex items-center gap-1 ${user ? 'text-green-500' : 'text-slate-300'}`}><Cloud size={10} /> {user ? 'Online' : 'Offline'}</span>
           </div>
         </div>
@@ -2891,10 +3258,52 @@ const AppContent = () => {
             </div>
            </div>
            <div className="flex items-center gap-2 flex-shrink-0">
+             {/* Google Drive Style Live Collaborator Avatars */}
+             {activeSaveId && activeCollaborators.length > 0 && (
+               <div
+                 className="hidden md:flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-full"
+                 title={`目前有 ${activeCollaborators.length} 位同事開啟此存檔`}
+               >
+                 <div className="flex -space-x-2">
+                   {activeCollaborators.slice(0, 5).map((c) => {
+                     const isHolder = editLock?.holderSessionId === c.sessionId;
+                     const isMe = c.sessionId === sessionId;
+                     return (
+                       <div
+                         key={c.sessionId}
+                         title={`${c.userFullName || c.userShort}${isMe ? '（你）' : ''} • ${TAB_LABELS[c.activeTab] || c.activeTab} • ${isHolder ? '正在編輯' : '唯讀檢視中'}`}
+                         className={`relative w-7 h-7 rounded-full ${c.color || 'bg-indigo-600'} text-white text-xs font-black flex items-center justify-center ring-2 ${
+                           isHolder ? 'ring-amber-400' : 'ring-white'
+                         } shadow-sm cursor-default`}
+                       >
+                         {c.userShort.slice(0, 2)}
+                         <span
+                           className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white ${
+                             isHolder ? 'bg-amber-400 animate-pulse' : 'bg-emerald-500'
+                           }`}
+                         />
+                       </div>
+                     );
+                   })}
+                   {activeCollaborators.length > 5 && (
+                     <div className="w-7 h-7 rounded-full bg-slate-600 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white">
+                       +{activeCollaborators.length - 5}
+                     </div>
+                   )}
+                 </div>
+                 <span className="text-[11px] font-bold text-slate-600 pl-1">
+                   {activeCollaborators.length} 人在線
+                 </span>
+               </div>
+             )}
              <button
                onClick={handleQuickSave}
+               disabled={Boolean(activeSave && isReadOnly)}
+               title={activeSave && isReadOnly ? '唯讀模式中，請先按上方「接手編輯」' : undefined}
                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors ${
-                 hasUnsavedChanges || !activeSave
+                 activeSave && isReadOnly
+                   ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                   : hasUnsavedChanges || !activeSave
                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200'
                }`}
@@ -2910,9 +3319,36 @@ const AppContent = () => {
                <span>存檔管理</span>
              </button>
              <div className="bg-slate-100 p-1 rounded-lg flex items-center"><span className="text-xs font-bold text-slate-400 px-2 uppercase hidden md:inline">Global Day:</span><select value={activeDay} onChange={(e) => setActiveDay(e.target.value)} className="bg-transparent text-sm font-bold text-indigo-700 outline-none">{Array.from({length: sysConfig.daysCount}, (_, i) => `Day ${i+1}`).map((d: any) => <option key={d} value={d}>{d}</option>)}</select></div>
-             <div className="w-8 h-8 bg-indigo-900 rounded-full flex items-center justify-center text-white text-xs font-bold">陳</div>
+             <div
+               className="w-8 h-8 bg-indigo-900 rounded-full flex items-center justify-center text-white text-xs font-bold"
+               title={currentUser ? `目前使用者：${currentUser.fullName}（${currentUser.short}）` : '尚未驗證簡稱'}
+             >
+               {currentUser?.short?.slice(0, 2) || '我'}
+             </div>
            </div>
         </header>
+        {isReadOnly && editLock && (
+          <div className="bg-amber-50 border-b border-amber-300 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 print:hidden">
+            <div className="flex items-center gap-2 font-bold">
+              <Lock size={15} className="text-amber-600 flex-shrink-0" />
+              <span>
+                唯讀預覽模式：目前由「{editLock.holderShort}
+                {editLock.holderFullName && editLock.holderFullName !== editLock.holderShort
+                  ? `（${editLock.holderFullName}）`
+                  : ''}
+                」持有編輯權。你可自由瀏覽及列印，但不能修改或覆蓋。
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleTakeOverEditLock}
+              className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow-sm"
+            >
+              <Unlock size={13} />
+              接手編輯
+            </button>
+          </div>
+        )}
         <div className="flex-1 overflow-hidden relative bg-slate-50 print:overflow-visible print:h-auto print:block print:bg-white">
           {activeTab === 'dashboard' && (
             <DashboardView
@@ -2964,6 +3400,7 @@ const AppContent = () => {
               activityBoard={activityBoard}
               setActivityBoard={setActivityBoard}
               isTwoWaySynced={isTwoWaySynced}
+              saveLoadToken={saveLoadToken}
               onEnableTwoWaySync={() => {
                 setIsTwoWaySynced(true);
                 showToast('🔄 已同步全期人手／地點，並啟用雙向自動同步！');
@@ -2977,6 +3414,10 @@ const AppContent = () => {
         <SaveManagerModal
           saves={saves}
           activeSaveId={activeSaveId}
+          teacherList={staffingState.teacherList}
+          teacherDetails={staffingState.teacherDetails}
+          currentUserShort={currentUser?.short || ''}
+          isReadOnly={isReadOnly}
           onSaveToActive={handleQuickSave}
           onCreateSave={handleCreateSave}
           onLoadSave={handleLoadSave}
@@ -2990,8 +3431,11 @@ const AppContent = () => {
       {showCreateSaveModal && (
         <SaveFormModal
           mode="create"
-          onSubmit={(name, pin) => {
-            handleCreateSave(name, pin);
+          initialCreatorShort={currentUser?.short || ''}
+          teacherList={staffingState.teacherList}
+          teacherDetails={staffingState.teacherDetails}
+          onSubmit={(name, pin, creator) => {
+            handleCreateSave(name, pin, creator);
             setShowCreateSaveModal(false);
           }}
           onClose={() => setShowCreateSaveModal(false)}

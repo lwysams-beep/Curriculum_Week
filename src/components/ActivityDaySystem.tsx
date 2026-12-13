@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import {
   Calendar,
@@ -19,6 +19,7 @@ import {
   Clock,
   AlertTriangle,
   Mic,
+  Undo2,
 } from 'lucide-react';
 import {
   SysConfig,
@@ -57,6 +58,7 @@ interface ActivityDaySystemProps {
   ) => void;
   isTwoWaySynced: boolean;
   onEnableTwoWaySync: () => void;
+  saveLoadToken?: number;
 }
 
 const EXTRA_LOCATIONS = [
@@ -109,7 +111,27 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
   setActivityBoard,
   isTwoWaySynced,
   onEnableTwoWaySync,
+  saveLoadToken,
 }) => {
+  const [undoStack, setUndoStack] = useState<Record<string, ActivityDayData>[]>([]);
+
+  useEffect(() => {
+    setUndoStack([]);
+  }, [saveLoadToken]);
+
+  const pushUndoSnapshot = () => {
+    setUndoStack((prev) => [
+      ...prev.slice(-19),
+      JSON.parse(JSON.stringify(activityBoard)),
+    ]);
+  };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const prevBoard = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setActivityBoard(prevBoard);
+  };
   const availableLocations = useMemo(() => {
     const customVenues = getEffectiveVenues(config);
     return Array.from(new Set([...customVenues, ...EXTRA_LOCATIONS]));
@@ -138,8 +160,12 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
     '活動日課表';
 
   const updateDayData = (
-    updater: (prev: ActivityDayData) => ActivityDayData
+    updater: (prev: ActivityDayData) => ActivityDayData,
+    recordUndo = true
   ) => {
+    if (recordUndo) {
+      pushUndoSnapshot();
+    }
     setActivityBoard((prev) => {
       const current = prev[activeDay] || {
         eventName: config.eventName || '全方位學習日',
@@ -418,6 +444,7 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
       return;
     }
 
+    pushUndoSnapshot();
     setActivityBoard((prev) => {
       const nextBoard: Record<string, ActivityDayData> = { ...prev };
 
@@ -1699,6 +1726,20 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
             <Sliders size={14} />
             <span>{showWorkbench ? '收起工具欄' : '展開工具欄'}</span>
           </button>
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={undoStack.length === 0}
+            className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 transition-colors ${
+              undoStack.length > 0
+                ? 'bg-white text-indigo-600 hover:bg-indigo-50 border-indigo-200'
+                : 'bg-slate-100 text-slate-300 border-slate-200 cursor-not-allowed'
+            }`}
+            title={undoStack.length > 0 ? `還原上一步（尚有 ${undoStack.length} 步紀錄）` : '暫無可還原步驟'}
+          >
+            <Undo2 size={14} />
+            <span>上一步</span>
+          </button>
           <div className="flex bg-slate-100 p-0.5 rounded-lg">
             {allDayKeys.map((d) => (
               <button
@@ -1719,7 +1760,7 @@ export const ActivityDaySystem: React.FC<ActivityDaySystemProps> = ({
             type="text"
             value={dayData.eventDate}
             onChange={(e) =>
-              updateDayData((p) => ({ ...p, eventDate: e.target.value }))
+              updateDayData((p) => ({ ...p, eventDate: e.target.value }), false)
             }
             placeholder="日期"
             className="border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 w-32 focus:border-indigo-500 outline-none"
